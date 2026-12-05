@@ -2,6 +2,20 @@
     "use strict";
 
     class DOMRander {
+        // URL -> Promise<HTMLImageElement>. Decoded images are shared across
+        // renders so the same src is never downloaded or decoded twice.
+        static #imageCache = new Map();
+
+        static clearImageCache() {
+            this.#imageCache.clear();
+        }
+
+        static getImageCacheStats() {
+            return {
+                urls: this.#imageCache.size
+            };
+        }
+
         static async toCanvas(element, options = {}) {
             if (!(element instanceof Element)) {
                 throw new TypeError("DOMRander: element must be a DOM Element");
@@ -190,6 +204,21 @@
                 offsetY
             );
 
+            if (element.tagName === "IMG") {
+                await this.#renderImage(
+                    element,
+                    style,
+                    rect,
+                    ctx,
+                    offsetX,
+                    offsetY
+                );
+
+                ctx.restore();
+
+                return;
+            }
+
             const overflowHidden =
                 style.overflow === "hidden" ||
                 style.overflowX === "hidden" ||
@@ -225,6 +254,453 @@
             }
 
             ctx.restore();
+        }
+
+        static async #renderImage(
+            element,
+            style,
+            rect,
+            ctx,
+            offsetX,
+            offsetY
+        ) {
+            const requestedSrc =
+                element.currentSrc || element.src;
+
+            // No usable src, or it was changed/removed while we waited.
+            if (
+                !requestedSrc ||
+                typeof requestedSrc !== "string"
+            ) {
+                return;
+            }
+
+            let cacheKey;
+
+            try {
+                cacheKey = new URL(
+                    requestedSrc,
+                    document.baseURI
+                ).href;
+            } catch (_) {
+                cacheKey = requestedSrc;
+            }
+
+            let image;
+
+            try {
+                image =
+                    await this.#loadImage(
+                        cacheKey
+                    );
+            } catch (error) {
+                // A broken or cross-origin-blocked image must not
+                // abort the whole render: skip it and keep going.
+                console.warn(
+                    "DOMRander: skipping image, could not decode:",
+                    cacheKey,
+                    error
+                );
+
+                return;
+            }
+
+            if (
+                !element.isConnected ||
+                (element.currentSrc || element.src) !==
+                    requestedSrc
+            ) {
+                // The element was removed or its src changed while the
+                // image was loading. The cache must not draw a stale image.
+                return;
+            }
+
+            if (
+                image.naturalWidth <= 0 ||
+                image.naturalHeight <= 0
+            ) {
+                return;
+            }
+
+            // Re-read layout in case the document changed during loading.
+            const drawRect =
+                element.getBoundingClientRect();
+
+            if (
+                drawRect.width <= 0 ||
+                drawRect.height <= 0
+            ) {
+                return;
+            }
+
+            const box =
+                this.#getContentBox(
+                    drawRect,
+                    style
+                );
+
+            if (
+                box.width <= 0 ||
+                box.height <= 0
+            ) {
+                return;
+            }
+
+            const fit =
+                this.#fitObject(
+                    style.objectFit,
+                    box.width,
+                    box.height,
+                    image.naturalWidth,
+                    image.naturalHeight
+                );
+
+            const position =
+                this.#parseObjectPosition(
+                    style.objectPosition,
+                    box.width - fit.width,
+                    box.height - fit.height
+                );
+
+            const destX =
+                drawRect.left -
+                offsetX +
+                box.left +
+                position.x;
+
+            const destY =
+                drawRect.top -
+                offsetY +
+                box.top +
+                position.y;
+
+            ctx.save();
+
+            // Clip to the element's own border radius.
+            this.#roundedPath(
+                ctx,
+                drawRect.left - offsetX,
+                drawRect.top - offsetY,
+                drawRect.width,
+                drawRect.height,
+                this.#getRadii(style)
+            );
+
+            ctx.clip();
+
+            ctx.drawImage(
+                image,
+                destX,
+                destY,
+                fit.width,
+                fit.height
+            );
+
+            ctx.restore();
+        }
+
+        static #getContentBox(rect, style) {
+            const borderLeft =
+                parseFloat(style.borderLeftWidth) || 0;
+
+            const borderRight =
+                parseFloat(style.borderRightWidth) || 0;
+
+            const borderTop =
+                parseFloat(style.borderTopWidth) || 0;
+
+            const borderBottom =
+                parseFloat(style.borderBottomWidth) || 0;
+
+            const paddingLeft =
+                parseFloat(style.paddingLeft) || 0;
+
+            const paddingRight =
+                parseFloat(style.paddingRight) || 0;
+
+            const paddingTop =
+                parseFloat(style.paddingTop) || 0;
+
+            const paddingBottom =
+                parseFloat(style.paddingBottom) || 0;
+
+            const left =
+                borderLeft + paddingLeft;
+
+            const top =
+                borderTop + paddingTop;
+
+            return {
+                left,
+                top,
+                width:
+                    rect.width -
+                    left -
+                    borderRight -
+                    paddingRight,
+                height:
+                    rect.height -
+                    top -
+                    borderBottom -
+                    paddingBottom
+            };
+        }
+
+        // Computes the destination rectangle for an image under the
+        // CSS object-fit algorithm.
+        static #fitObject(
+            mode,
+            boxWidth,
+            boxHeight,
+            naturalWidth,
+            naturalHeight
+        ) {
+            const boxRatio =
+                boxWidth / boxHeight;
+
+            const imageRatio =
+                naturalWidth / naturalHeight;
+
+            if (mode === "fill") {
+                return {
+                    width: boxWidth,
+                    height: boxHeight
+                };
+            }
+
+            if (mode === "none") {
+                return {
+                    width: naturalWidth,
+                    height: naturalHeight
+                };
+            }
+
+            if (mode === "contain") {
+                if (imageRatio > boxRatio) {
+                    const width = boxWidth;
+
+                    return {
+                        width,
+                        height:
+                            width / imageRatio
+                    };
+                }
+
+                const height = boxHeight;
+
+                return {
+                    width:
+                        height * imageRatio,
+                    height
+                };
+            }
+
+            // "cover" (and any unknown value) behave like cover.
+            if (imageRatio > boxRatio) {
+                const height = boxHeight;
+
+                return {
+                    width:
+                        height * imageRatio,
+                    height
+                };
+            }
+
+            const width = boxWidth;
+
+            return {
+                width,
+                height:
+                    width / imageRatio
+            };
+        }
+
+        // Resolves object-position against the available slack, including
+        // keyword (left/center/right, top/center/bottom), percentage and
+        // pixel forms.
+        static #parseObjectPosition(
+            value,
+            slackX,
+            slackY
+        ) {
+            const normalized =
+                (value || "50% 50%")
+                    .trim()
+                    .toLowerCase()
+                    .replace(
+                        /left|top/g,
+                        "0%"
+                    )
+                    .replace(
+                        /right|bottom/g,
+                        "100%"
+                    )
+                    .replace(
+                        /center/g,
+                        "50%"
+                    );
+
+            const parts =
+                normalized
+                    .split(/\s+/)
+                    .filter(Boolean);
+
+            const resolve = (raw, slack) => {
+                if (!raw) {
+                    return slack / 2;
+                }
+
+                if (raw.endsWith("%")) {
+                    const percent =
+                        parseFloat(raw) / 100;
+
+                    return slack * percent;
+                }
+
+                const pixels =
+                    parseFloat(raw);
+
+                return Number.isNaN(pixels)
+                    ? slack / 2
+                    : pixels;
+            };
+
+            return {
+                x:
+                    resolve(
+                        parts[0],
+                        slackX
+                    ),
+                y:
+                    resolve(
+                        parts[1],
+                        slackY
+                    )
+            };
+        }
+
+        static #loadImage(cacheKey) {
+            const cached =
+                this.#imageCache.get(
+                    cacheKey
+                );
+
+            if (cached) {
+                return cached;
+            }
+
+            // The promise itself is cached, so concurrent renders that
+            // ask for the same src share one download.
+            const promise =
+                this.#createImage(
+                    cacheKey
+                );
+
+            this.#imageCache.set(
+                cacheKey,
+                promise
+            );
+
+            // A failed URL must not poison the cache: remove it so a
+            // later render (e.g. after the network recovers) can retry.
+            promise.catch(() => {
+                if (
+                    this.#imageCache.get(
+                        cacheKey
+                    ) === promise
+                ) {
+                    this.#imageCache.delete(
+                        cacheKey
+                    );
+                }
+            });
+
+            return promise;
+        }
+
+        static async #createImage(cacheKey) {
+            const image =
+                new Image();
+
+            // Anonymous CORS for remote http(s) images lets canvas
+            // export succeed when the server sends CORS headers and
+            // makes a blocked image fail cleanly at load time instead
+            // of tainting the canvas later. Same-origin, data: and
+            // blob: URLs are left untouched.
+            if (
+                /^https?:\/\//i.test(
+                    cacheKey
+                )
+            ) {
+                try {
+                    const url =
+                        new URL(cacheKey);
+
+                    if (
+                        url.origin !==
+                        location.origin
+                    ) {
+                        image.crossOrigin =
+                            "anonymous";
+                    }
+                } catch (_) {}
+            }
+
+            image.loading = "eager";
+
+            image.src = cacheKey;
+
+            if (image.decode) {
+                // decode() resolves once the image is fully decoded and
+                // ready to paint, satisfying the decode-before-draw rule.
+                // A few engines reject decode() for otherwise-loaded
+                // images, so fall back to the load event when that
+                // happens instead of discarding a usable image.
+                try {
+                    await image.decode();
+                } catch (decodeError) {
+                    if (!image.complete) {
+                        await new Promise(
+                            (resolve, reject) => {
+                                image.onload =
+                                    resolve;
+
+                                image.onerror = () =>
+                                    reject(
+                                        new Error(
+                                            `DOMRander: image failed to load (${cacheKey})`
+                                        )
+                                    );
+                            }
+                        );
+                    }
+                }
+            } else {
+                await new Promise(
+                    (resolve, reject) => {
+                        image.onload =
+                            resolve;
+
+                        image.onerror = () =>
+                            reject(
+                                new Error(
+                                    `DOMRander: image failed to load (${cacheKey})`
+                                )
+                            );
+                    }
+                );
+            }
+
+            if (
+                !image.complete ||
+                image.naturalWidth <= 0
+            ) {
+                throw new Error(
+                    `DOMRander: image decoded without dimensions (${cacheKey})`
+                );
+            }
+
+            return image;
         }
 
         static #renderText(

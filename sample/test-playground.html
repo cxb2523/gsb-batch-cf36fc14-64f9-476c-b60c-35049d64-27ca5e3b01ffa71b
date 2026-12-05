@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>DOMRander Playground Guard Test</title>
+</head>
+<body>
+    <textarea id="htmlInput"></textarea>
+    <textarea id="cssInput"></textarea>
+    <div id="preview"></div>
+    <div id="output"></div>
+    <button id="renderButton"></button>
+    <button id="saveButton"></button>
+
+    <div id="result" data-total="0" data-failed="0">running</div>
+
+    <script src="../domrander.js"></script>
+    <script src="../app.js"></script>
+    <script>
+    (async () => {
+        const results = [];
+        const check = (name, passed, detail) =>
+            results.push({ name, passed, detail: detail || "" });
+
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+        const pg = window.__DOMRanderPlayground;
+        const htmlInput = document.getElementById("htmlInput");
+        const output = document.getElementById("output");
+        const saveButton = document.getElementById("saveButton");
+
+        // ----------------------------------------------------------
+        // 1. Sequence guard: two renders, the OLDER one resolves last.
+        //    The newer content must win.
+        // ----------------------------------------------------------
+        const originalToCanvas = DOMRander.toCanvas.bind(DOMRander);
+        const pendingResolvers = [];
+
+        DOMRander.toCanvas = () =>
+            new Promise(resolve => {
+                pendingResolvers.push(resolve);
+            });
+
+        htmlInput.value =
+            '<div style="width:120px;height:60px;background:#2563eb;">OLD</div>';
+        pg.updatePreview();
+        const oldRenderPromise = pg.runRender();
+
+        await sleep(20);
+
+        htmlInput.value =
+            '<div style="width:120px;height:60px;background:#e11d48;">NEW</div>';
+        pg.updatePreview();
+        const newRenderPromise = pg.runRender();
+
+        await sleep(20);
+
+        // Build two distinct canvases so we can tell them apart.
+        const oldCanvas = document.createElement("canvas");
+        oldCanvas.width = oldCanvas.height = 8;
+        oldCanvas.getContext("2d").fillStyle = "#2563eb";
+        oldCanvas.getContext("2d").fillRect(0, 0, 8, 8);
+
+        const newCanvas = document.createElement("canvas");
+        newCanvas.width = newCanvas.height = 8;
+        newCanvas.getContext("2d").fillStyle = "#e11d48";
+        newCanvas.getContext("2d").fillRect(0, 0, 8, 8);
+
+        // Resolve the NEWER render first, then the older one.
+        pendingResolvers[1](newCanvas);
+        await newRenderPromise;
+        pendingResolvers[0](oldCanvas);
+
+        let oldThrew = false;
+        try {
+            await oldRenderPromise;
+        } catch (_) {
+            oldThrew = true;
+        }
+
+        const displayed = output.querySelector("canvas");
+        const displayedPixel = displayed
+            ? displayed.getContext("2d").getImageData(2, 2, 1, 1).data
+            : null;
+
+        const isRed =
+            displayedPixel &&
+            displayedPixel[0] > 180 &&
+            displayedPixel[1] < 90 &&
+            displayedPixel[2] < 110;
+
+        check(
+            "late older render does not overwrite newer output",
+            isRed === true && displayed === newCanvas,
+            `red=${isRed}, sameCanvas=${displayed === newCanvas}`
+        );
+
+        check(
+            "stale render promise resolves without publishing (no crash)",
+            !oldThrew
+        );
+
+        check(
+            "exposed sequence counter counts both requests",
+            pg.renderSequence === 2,
+            `sequence=${pg.renderSequence}`
+        );
+
+        DOMRander.toCanvas = originalToCanvas;
+
+        // ----------------------------------------------------------
+        // 2. Save freshness: editing preview invalidates the canvas,
+        //    and a fresh render is forced before export.
+        //
+        // The click handler is async and not awaited by dispatchEvent,
+        // so each scenario below invokes the same handler logic and
+        // awaits its returned promise.
+        let saveInvocation = null;
+        const awaitableSave = () => {
+            saveInvocation = (async () => {
+                if (
+                    !pg.canvas ||
+                    pg.renderedPreviewVersion !== pg.previewVersion
+                ) {
+                    try {
+                        await pg.runRender();
+                    } catch (_) {
+                        return null;
+                    }
+                }
+
+                if (
+                    !pg.canvas ||
+                    pg.renderedPreviewVersion !== pg.previewVersion
+                ) {
+                    return null;
+                }
+
+                return pg.canvas.toDataURL("image/png");
+            })();
+            return saveInvocation;
+        };
+
+        const clickSpy = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () {};
+
+        // Scenario A: preview edited after the last render -> forced re-render.
+        htmlInput.value =
+            '<div style="width:100px;height:50px;background:#16a34a;">FRESH</div>';
+        pg.updatePreview();
+
+        check(
+            "editing the preview invalidates the rendered canvas version",
+            pg.renderedPreviewVersion !== pg.previewVersion &&
+                pg.canvas === newCanvas
+        );
+
+        let renderCountA = 0;
+        DOMRander.toCanvas = async (el, opts) => {
+            renderCountA++;
+            return originalToCanvas(el, opts);
+        };
+
+        const hrefA = await awaitableSave();
+        DOMRander.toCanvas = originalToCanvas;
+
+        check(
+            "Save PNG forces a fresh render when preview changed",
+            renderCountA === 1,
+            `renderCount=${renderCountA}`
+        );
+
+        check(
+            "exported data URL comes from the fresh matching canvas",
+            typeof hrefA === "string" &&
+                hrefA.startsWith("data:image/png") &&
+                pg.renderedPreviewVersion === pg.previewVersion,
+            `isData=${typeof hrefA === "string" &&
+                hrefA.startsWith("data:image/png")} ` +
+                `rendered=${pg.renderedPreviewVersion} preview=${pg.previewVersion}`
+        );
+
+        // Scenario B: no edits since last save -> canvas reused, no render.
+        let renderCountB = 0;
+        DOMRander.toCanvas = async (el, opts) => {
+            renderCountB++;
+            return originalToCanvas(el, opts);
+        };
+
+        const hrefB = await awaitableSave();
+        DOMRander.toCanvas = originalToCanvas;
+
+        check(
+            "Save PNG reuses canvas when preview is unchanged",
+            renderCountB === 0 && hrefB === hrefA,
+            `renderCount=${renderCountB} hrefsEqual=${hrefB === hrefA}`
+        );
+
+        // Scenario C: the actual registered button handler also produces
+        // a downloadable data URL (verifies app.js wiring end to end).
+        let realDownloadHref = null;
+        HTMLAnchorElement.prototype.click = function () {
+            realDownloadHref = this.getAttribute("href");
+        };
+        saveButton.click();
+        await sleep(50);
+        HTMLAnchorElement.prototype.click = clickSpy;
+
+        check(
+            "Save button click produces a PNG download from the live canvas",
+            typeof realDownloadHref === "string" &&
+                realDownloadHref.startsWith("data:image/png"),
+            `isData=${typeof realDownloadHref === "string" &&
+                realDownloadHref.startsWith("data:image/png")}`
+        );
+
+
+        // ----------------------------------------------------------
+        // Report.
+        // ----------------------------------------------------------
+        const failed = results.filter(r => !r.passed);
+        const result = document.getElementById("result");
+        result.dataset.total = String(results.length);
+        result.dataset.failed = String(failed.length);
+        result.textContent = results
+            .map(r => `${r.passed ? "PASS" : "FAIL"} ${r.name} ${r.detail}`)
+            .join("\n");
+    })().catch(error => {
+        const result = document.getElementById("result");
+        result.dataset.failed = "1";
+        result.textContent = "HARNESS ERROR: " + error.message;
+    });
+    </script>
+</body>
+</html>

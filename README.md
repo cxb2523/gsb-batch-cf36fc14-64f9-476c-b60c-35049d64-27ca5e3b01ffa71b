@@ -28,6 +28,8 @@
 * Basic overflow clipping
 * PNG export
 * Blob export
+* `<img>` rendering with `object-fit` and `border-radius` clipping
+* Image decode cache with cross-origin failure recovery
 * Dependency-free
 * Browser-based
 * Simple API
@@ -230,6 +232,95 @@ const canvas = await DOMRander.toCanvas(element, {
 
 Use `null` to keep the background transparent when possible.
 
+## Image Rendering
+
+DOMRander draws `<img>` elements with the same clipping, opacity and transform
+rules as the surrounding DOM.
+
+### `object-fit`
+
+All four CSS values are supported and computed against the element's content box:
+
+* `fill` — stretch to the box (default CSS behavior)
+* `contain` — fit inside, letterboxed
+* `cover` — fill the box, cropping overflow
+* `none` — keep the image's natural size, cropped by the box
+
+`object-position` (keywords, percentages and pixels) is honored as well.
+
+### Border radius
+
+Images are clipped to their own `border-radius`, including circular
+(`border-radius: 50%`) and asymmetric corners.
+
+### Decode-before-draw and caching
+
+Every image is fully decoded (`img.decode()`) before it is painted. Decoded
+images are cached by absolute URL and shared across renders, so the same source
+is never downloaded twice. Concurrent renders requesting the same URL share a
+single in-flight download.
+
+```js
+// Manual cache control
+DOMRander.clearImageCache();
+DOMRander.getImageCacheStats(); // { urls: 3 }
+```
+
+The cache never returns stale content:
+
+* if an element's `src` changes while a render is in flight, the old decoded
+  image is not drawn for it;
+* if the element is removed from the document before drawing, it renders nothing;
+* failed URLs are evicted automatically so a later render can retry.
+
+### Cross-origin and broken images
+
+Remote `http(s)` images are requested with `crossOrigin="anonymous"`. When an
+image cannot be decoded (network error, blocked CORS, corrupt data, invalid
+host), DOMRander logs a warning, skips that single image and continues rendering
+every other node — one bad image never aborts the whole export, and the canvas
+is never tainted by an unflagged cross-origin image.
+
+### Render ordering and PNG freshness
+
+The playground tracks a monotonic render sequence. If several renders are
+started in quick succession, only the newest one is allowed to publish its
+canvas; a slower render that resolves later is discarded. `Save PNG` always
+exports the canvas matching the current preview — if the preview was edited
+after the last render, a fresh render runs first, so a previous round's canvas
+can never be exported by mistake.
+
+## Sample and Verification Page
+
+Open `sample/index.html` directly in a browser (no server required). It contains:
+
+* normal images, including a local relative-path SVG
+* panels for every `object-fit` value
+* border-radius clipping (rounded, circular, card)
+* opacity and CSS transform cases
+* a corrupt `data:` URL and an unreachable cross-origin host
+* a cache reuse/invalidation demo with live cache counters
+* a rapid-click test that fires five renders at once
+* a one-click **Run Automated Self-Check** (pixel-level assertions) and
+  **Save Stage PNG**
+
+Headless verification pages are included alongside it:
+
+```text
+sample/
+├── index.html            # interactive sample + automated self-check
+├── sample.js
+├── test-playground.html  # sequence-guard / PNG-freshness assertions
+├── run-tests.sh          # headless Chrome runner
+└── assets/sample.svg
+```
+
+Run the suites with:
+
+```bash
+sample/run-tests.sh
+```
+
 ## Saving as PNG
 
 The playground can export the DOMRander Canvas result as a PNG image.
@@ -307,6 +398,8 @@ DOMRander version 1.0.0 focuses on the following rendering capabilities:
 * Opacity
 * Transforms
 * Basic clipping
+* Images (`object-fit`, `object-position`, `border-radius`, opacity, transforms)
+* Image decode caching and cross-origin failure recovery
 * Canvas output
 * PNG export
 * Data URL output
@@ -316,7 +409,6 @@ DOMRander version 1.0.0 focuses on the following rendering capabilities:
 
 Possible future improvements include:
 
-* Image rendering
 * Pseudo-elements
 * `::before` and `::after`
 * Input rendering
