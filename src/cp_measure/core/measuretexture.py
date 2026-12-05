@@ -163,28 +163,105 @@ InverseDifferenceMoment SumAverage SumVariance SumEntropy Entropy
 DifferenceVariance DifferenceEntropy InfoMeas1 InfoMeas2""".split()
 
 
-def _prep(
+# Canonical Haralick direction table — the ONE direction source shared by the
+# NumPy (mahotas) path and the Numba kernel. Vectors are ``(dz, dy, dx)``
+# steps into a ``(Z, Y, X)`` array: a 2D image is promoted to a single Z plane
+# only inside the kernel, so its vectors keep ``dz == 0``. Row order is the
+# direction order encoded by :func:`_pack` (``..._{direction:02d}_{gray_levels}``)
+# and matches mahotas' ``_2d_deltas``/``_3d_deltas`` in numpy-axis order: the
+# four 2D directions n_00 horizontal, n_01 ``\`` NW-SE, n_02 vertical, n_03
+# ``/`` NE-SW, and the thirteen 3D correspondence vectors documented in the
+# module docstring.
+TEXTURE_DIRECTIONS_2D: NDArray[numpy.int64] = numpy.array(
+    [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 1, -1]], dtype=numpy.int64
+)
+TEXTURE_DIRECTIONS_3D: NDArray[numpy.int64] = numpy.array(
+    [
+        [1, 0, 0],
+        [1, 1, 0],
+        [0, 1, 0],
+        [1, -1, 0],
+        [0, 0, 1],
+        [1, 0, 1],
+        [0, 1, 1],
+        [1, 1, 1],
+        [1, -1, 1],
+        [1, 0, -1],
+        [0, 1, -1],
+        [1, 1, -1],
+        [1, -1, -1],
+    ],
+    dtype=numpy.int64,
+)
+
+#: Canonical tables keyed by the resolved direction count (4 in 2D, 13 in 3D).
+TEXTURE_DIRECTIONS: dict[int, NDArray[numpy.int64]] = {
+    4: TEXTURE_DIRECTIONS_2D,
+    13: TEXTURE_DIRECTIONS_3D,
+}
+
+
+def _direction_count(pixels: NDArray[numpy.floating]) -> int:
+    """Resolve the direction count from the caller's ORIGINAL image rank.
+
+    Runs before uint8 conversion, gray-level re-calibration or any unit-Z
+    promotion, so a 2D image (4 directions) and a ``(1, Y, X)`` single-slice
+    volume (13 directions) can never be confused by reading the rank of an
+    array that has already been normalised.
+    """
+    return 13 if numpy.ndim(pixels) > 2 else 4
+
+
+def _quantize_levels(
+    masks: NDArray[numpy.integer],
+    pixels: NDArray[numpy.floating],
+    gray_levels: int,
+) -> NDArray[numpy.uint8]:
+    """The single quantization rule used by every texture backend.
+
+    Convert the WHOLE image to ``uint8`` with the existing
+    :func:`skimage.util.img_as_ubyte` rule (``force_copy`` gives the converted
+    buffer a private copy, so clearing the background cannot rewrite the
+    caller's arrays), clear every pixel outside the masks, then re-calibrate
+    the fixed ``[0, 255]`` uint8 range onto ``0..gray_levels - 1``. The mapping
+    is image-wide and fixed; it never uses the observed or per-object minimum
+    and maximum.
+    """
+    # mahotas.features.haralick bricks itself when provided a dtype larger
+    # than uint8 (version 1.4.3)
+    levels = skimage.util.img_as_ubyte(pixels, force_copy=True)
+    levels[~masks.astype(bool)] = 0
+    if gray_levels != 256:
+        levels = skimage.exposure.rescale_intensity(
+            levels, in_range=(0, 255), out_range=(0, gray_levels - 1)
+        ).astype(numpy.uint8)
+    return levels
+
+
+def prepare_texture(
     masks: NDArray[numpy.integer],
     pixels: NDArray[numpy.floating],
     scale: int,
     gray_levels: int,
-) -> tuple[list, int]:
-    """Host preparation shared by every texture backend.
+) -> tuple[NDArray[numpy.uint8], NDArray[numpy.int64]]:
+    """The unique host preparation stage for every ``get_texture`` backend.
 
-    Returns ``(props, n_directions)``: the per-object crops, and how many
-    directions this image has (4 in 2D, 13 in 3D). Resolving the dimensionality
-    here keeps that rule in one place — a backend must not re-derive it from an
-    array it has already normalised, or a 2D image and a single-slice volume
-    become indistinguishable.
+    This is the only place quantization and direction resolution happen:
+
+    1. validate ``scale`` and the mask/pixels shape match;
+    2. resolve the direction count (4 in 2D, 13 in 3D) from the original
+       ``pixels`` rank — never from a normalised array;
+    3. quantize the whole image once with :func:`_quantize_levels`;
+    4. build the contiguous ``scale * delta`` offset table from the canonical
+       :data:`TEXTURE_DIRECTIONS` table.
+
+    Returns ``(levels, offsets)`` where ``levels`` is the quantized uint8 image
+    (levels ``0..gray_levels - 1``, zero outside the objects) and ``offsets``
+    is the ``(n_directions, 3)`` int64 table of ``(dz, dy, dx)`` steps. The
+    NumPy/mahotas path crops ``levels`` via :func:`skimage.measure.regionprops`;
+    the Numba kernel consumes both arrays verbatim. Neither backend re-quantizes
+    or derives its own directions.
     """
-    pixels, n_directions = _prep_levels(masks, pixels, scale, gray_levels)
-    return skimage.measure.regionprops(masks, pixels), n_directions
-
-
-def _prep_levels(masks, pixels, scale, gray_levels):
-    """Validate, then return the image as ``uint8`` grey levels
-    ``0..gray_levels - 1``, zero outside the objects, and the direction count
-    (4 in 2D, 13 in 3D)."""
     if scale < 1:
         raise ValueError(f"scale must be at least 1 pixel, got {scale}")
     if masks.shape != pixels.shape:
@@ -192,16 +269,44 @@ def _prep_levels(masks, pixels, scale, gray_levels):
             f"masks and pixels must have the same shape, got {masks.shape} "
             f"and {pixels.shape}"
         )
-    n_directions = 13 if pixels.ndim > 2 else 4
-    # mahotas.features.haralick bricks itself when provided a
-    # dtype larger than uint8 (version 1.4.3)
-    pixels = skimage.util.img_as_ubyte(pixels, force_copy=True)
-    pixels[~masks.astype(bool)] = 0
-    if gray_levels != 256:
-        pixels = skimage.exposure.rescale_intensity(
-            pixels, in_range=(0, 255), out_range=(0, gray_levels - 1)
-        ).astype(numpy.uint8)
-    return pixels, n_directions
+    n_directions = _direction_count(pixels)
+    levels = _quantize_levels(masks, pixels, gray_levels)
+    offsets = numpy.ascontiguousarray(
+        scale * TEXTURE_DIRECTIONS[n_directions], dtype=numpy.int64
+    )
+    return levels, offsets
+
+
+def _prep_levels(
+    masks: NDArray[numpy.integer],
+    pixels: NDArray[numpy.floating],
+    scale: int,
+    gray_levels: int,
+) -> tuple[NDArray[numpy.uint8], int]:
+    """Compatibility helper: ``(quantized levels, n_directions)``.
+
+    Thin view over :func:`prepare_texture` for callers that only need the level
+    image and direction count; the scaled offset table is the canonical one.
+    """
+    levels, offsets = prepare_texture(masks, pixels, scale, gray_levels)
+    return levels, offsets.shape[0]
+
+
+def _prep(
+    masks: NDArray[numpy.integer],
+    pixels: NDArray[numpy.floating],
+    scale: int,
+    gray_levels: int,
+) -> tuple[list, NDArray[numpy.int64]]:
+    """NumPy/mahotas host stage: shared preparation plus per-object crops.
+
+    Returns ``(props, offsets)``: the :func:`skimage.measure.regionprops`
+    objects whose ``image_intensity`` crops are the quantized object regions,
+    and the canonical scaled direction table (its row count is the number of
+    directions).
+    """
+    levels, offsets = prepare_texture(masks, pixels, scale, gray_levels)
+    return skimage.measure.regionprops(masks, levels), offsets
 
 
 def _pack(
@@ -288,7 +393,8 @@ def get_texture(
     """
     # MODIFIED: We assume that the mask provided has the same shape
     # as pixels, thus no cropping is performed
-    props, n_directions = _prep(masks, pixels, scale, gray_levels)
+    props, offsets = _prep(masks, pixels, scale, gray_levels)
+    n_directions = offsets.shape[0]
 
     features = numpy.empty((n_directions, 13, len(props)))
     for index, prop in enumerate(props):
@@ -297,6 +403,9 @@ def get_texture(
                 prop.image_intensity, distance=scale, ignore_zeros=True
             )
         except ValueError:
+            # mahotas raises when ANY direction has no valid pair left after
+            # ignore_zeros; that object's features are undefined in every
+            # direction, not just the empty one.
             features[:, :, index] = numpy.nan
 
     # MODIFIED: Reconstructed name:

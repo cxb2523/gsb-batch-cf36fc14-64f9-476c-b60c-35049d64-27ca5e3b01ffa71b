@@ -6,17 +6,23 @@ what the measurement is. Almost all of that function's cost is
 Python); this backend replaces it with one fused GLCM + 13-feature numba kernel,
 :func:`cp_measure.core.numba._texture.haralick_object`.
 
-Host preparation and output packing are the numpy backend's ``_prep``/``_pack``,
-so both backends resolve dimensionality and name their features identically.
-Values agree with mahotas to ~1e-5 relative — see ``_texture`` for the two
-expressions where they differ, and why.
+Host preparation is the numpy module's single
+:func:`cp_measure.core.measuretexture.prepare_texture` stage: it performs the
+one whole-image quantization (uint8 conversion, background clear,
+``gray_levels`` re-calibration) and resolves the canonical direction table
+(4 vectors in 2D, 13 in 3D, from the caller's original rank). This backend
+consumes that exact ``levels`` array and scaled ``offsets`` table — it never
+re-quantizes or builds its own directions. Output packing is the shared
+``_pack``, so both backends name their features identically. Values agree with
+mahotas to ~1e-5 relative — see ``_texture`` for the two expressions where
+they differ, and why.
 """
 
 import numpy
 from numpy.typing import NDArray
 
-from cp_measure.core.measuretexture import _pack, _prep_levels
-from cp_measure.core.numba._texture import DELTAS_2D, DELTAS_3D, haralick_all
+from cp_measure.core.measuretexture import _pack, prepare_texture
+from cp_measure.core.numba._texture import haralick_all
 from cp_measure.primitives.parallel import map_images
 from cp_measure.primitives.shapes import _reject_ragged, native
 
@@ -44,9 +50,8 @@ def get_texture(
         raise ValueError("masks and pixels must both be batches, or both single images")
     if not masks_batched:
         return _texture_image(masks, pixels, scale, gray_levels)
-    # A list/tuple batch must be equal-shape, as ``to_bzyx`` requires. Its images
-    # are measured as views at the batch's common dtype (what stacking gave), cast
-    # per image on its worker: stacking copied every image on the calling thread.
+    # A list/tuple batch must be equal-shape (the same contract as the
+    # serial batch dispatch): ragged batches are rejected before any work.
     if isinstance(masks, (list, tuple)):
         _reject_ragged([numpy.shape(m) for m in masks], "masks")
     if isinstance(pixels, (list, tuple)):
@@ -57,14 +62,16 @@ def get_texture(
         )
     if len(masks) == 0:  # an empty batch measures nothing
         return []
-    mask_dtype = numpy.result_type(*(numpy.asarray(m).dtype for m in masks))
-    pixel_dtype = numpy.result_type(*(numpy.asarray(p).dtype for p in pixels))
 
     def one(item):
         mask, image = item
+        # Each image is measured at its own dtype and rank, exactly as an
+        # independent call would: a batch-wide dtype cast could widen a
+        # float32 image to float64 and shift its uint8 quantization at a
+        # rounding boundary, breaking batch-vs-single elementwise equality.
         return _texture_image(
-            numpy.asarray(mask).astype(mask_dtype, copy=False),
-            numpy.asarray(image).astype(pixel_dtype, copy=False),
+            numpy.asarray(mask),
+            numpy.asarray(image),
             scale,
             gray_levels,
         )
@@ -84,9 +91,11 @@ def _texture_image(
     scale: int,
     gray_levels: int,
 ) -> dict[str, NDArray[numpy.floating]]:
-    levels, n_directions = _prep_levels(masks, pixels, scale, gray_levels)
-    deltas = DELTAS_2D if n_directions == 4 else DELTAS_3D
-    offsets = numpy.ascontiguousarray(scale * deltas)
+    # The unique host preparation: one whole-image quantization plus the
+    # canonical, scale-multiplied direction table (4 rows for a 2D input,
+    # 13 for 3D). The rank decision happens inside prepare_texture on the
+    # original arrays, before the unit-Z promotion below.
+    levels, offsets = prepare_texture(masks, pixels, scale, gray_levels)
     labels = native(masks)
     if labels.ndim == 2:  # the kernel always takes (Z, Y, X)
         labels, levels = labels[numpy.newaxis], levels[numpy.newaxis]

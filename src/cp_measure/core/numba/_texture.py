@@ -37,27 +37,21 @@ agreement with mahotas; see ``haralick_object``.
 import numpy as np
 from numba import njit
 
-# Direction deltas as (dz, dy, dx). 2D uses dz=0 (crop is (1, Y, X)); these mirror
-# mahotas ``_2d_deltas`` [(0,1),(1,1),(1,0),(1,-1)] (as (dy,dx)) and ``_3d_deltas``.
-DELTAS_2D = np.array([[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 1, -1]], np.int64)
-DELTAS_3D = np.array(
-    [
-        [1, 0, 0],
-        [1, 1, 0],
-        [0, 1, 0],
-        [1, -1, 0],
-        [0, 0, 1],
-        [1, 0, 1],
-        [0, 1, 1],
-        [1, 1, 1],
-        [1, -1, 1],
-        [1, 0, -1],
-        [0, 1, -1],
-        [1, 1, -1],
-        [1, -1, -1],
-    ],
-    np.int64,
+from cp_measure.core.measuretexture import (
+    TEXTURE_DIRECTIONS_2D,
+    TEXTURE_DIRECTIONS_3D,
 )
+
+# The canonical direction table is owned by the host preparation module
+# (``cp_measure.core.measuretexture``), so the NumPy and Numba paths share one
+# direction source instead of each defining vectors. These aliases are the same
+# host arrays (not copies) and stay exported for the kernel-level tests that
+# drive ``haralick_object`` with an explicit table. Vectors are ``(dz, dy, dx)``;
+# 2D uses ``dz == 0`` because its crop arrives as ``(1, Y, X)``. Row order
+# mirrors mahotas ``_2d_deltas`` [(0,1),(1,1),(1,0),(1,-1)] (as (dy,dx)) and
+# ``_3d_deltas``.
+DELTAS_2D = TEXTURE_DIRECTIONS_2D
+DELTAS_3D = TEXTURE_DIRECTIONS_3D
 
 
 @njit(cache=True, nogil=True, error_model="numpy")
