@@ -992,13 +992,19 @@ class OpenCVBackend:
                         detect_borderless=detect_bl,
                         crop_box=crop_box,
                     )
-                    if crop_box is not None:
+                    if not detect_bl:
+                        # OCR covers only the unpopulated bordered grid(s); every native token
+                        # outside those grids (populated native tables, stamps, headings) stays
+                        # valid and is merged with the region OCR tokens. Tokens inside an
+                        # OCR-covered grid are dropped so the re-recognized cells never duplicate.
                         kept_native = [
                             t
                             for t in native_tokens
                             if not any(_token_inside_grid(t, g, margin=6.0) for g in unpopulated)
                         ]
                         return kept_native + ocr_tokens, False
+                    # Full-page selective pass (borderless tables enabled): OCR tokens already
+                    # cover every detected table region; return them as the page token set.
                     return ocr_tokens, False
             return native_tokens, True
 
