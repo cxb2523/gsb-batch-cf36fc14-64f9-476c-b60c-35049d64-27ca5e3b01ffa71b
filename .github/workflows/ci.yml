@@ -1,0 +1,81 @@
+name: CI
+
+# Windows-only 项目(pywin32 / Credential Provider / LSA / 服务),必须在 windows runner 上跑。
+# 目的是"构建可用性"守门:依赖能装、离线自检通过、C++ CP DLL 能编过。
+# 刷脸解锁的真正功能(摄像头/锁屏/SYSTEM)在 CI 里无法验证,不在此覆盖。
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      # CI runner 的 stdout 默认是 cp1252,脚本里 print 中文会 UnicodeEncodeError;
+      # 开 Python UTF-8 模式让 stdout/文件默认编码为 UTF-8(GitHub 日志本就是 UTF-8)
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true            # 缓存 uv 下载的 wheel,加速 uv sync
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: models                  # InsightFace(buffalo_l)+ MediaPipe(face_landmarker.task)都下到这
+          # 模型版本固定;换模型(config 的 INSIGHTFACE_MODEL / FACE_LANDMARKER_URL,或 release 改 FP16 量化)时手动 bump
+          key: models-${{ runner.os }}-v2
+          restore-keys: |
+            models-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Lint Python
+        run: uvx --from ruff==0.15.21 ruff check app face_hello scripts tests winservice_main.py uninstall_cleanup.py
+
+      - name: Byte-compile (syntax check)
+        run: uv run python -m compileall face_hello app scripts winservice_main.py
+
+      - name: Offline self-check (matcher / DPAPI / FaceMesh / InsightFace load)
+        env:
+          # package=false:face_hello 没装进 venv,要把仓库根加进 sys.path 才能 import
+          PYTHONPATH: ${{ github.workspace }}
+        run: uv run python scripts/offline_check.py
+
+      - name: "Run unit tests (security logic: lockout / match margin / anti-spoof gate)"
+        env:
+          PYTHONPATH: ${{ github.workspace }}   # 同上;pytest 配置里也设了 pythonpath,双保险
+        # --group test 显式装 test 依赖组(uv sync 默认不装自定义组)
+        run: uv run --group test pytest -q
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build Credential Provider DLL
+        run: msbuild cp\FaceHelloCP.sln /p:Configuration=Release /p:Platform=x64 /m
+
+      - name: Test account tiles
+        run: |
+          msbuild cp\tests\FaceTilesTests.vcxproj /p:Configuration=Release /p:Platform=x64 /m
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\cp\tests\x64\Release\FaceTilesTests.exe
+
+      - name: Upload DLL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaceHelloCP-dll
+          path: cp/x64/Release/FaceHelloCP.dll
+          if-no-files-found: error

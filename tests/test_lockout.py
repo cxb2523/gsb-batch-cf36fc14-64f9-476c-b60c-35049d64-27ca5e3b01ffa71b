@@ -1,0 +1,109 @@
+"""_AuthRunner 失败锁定状态机:只对真生物特征拒绝计数,基础设施错误不锁死用户。
+
+用临时人脸库和模拟认证结果，通过 start / snapshot 检查真实线程的锁定状态。
+"""
+from __future__ import annotations
+
+import time
+
+from conftest import make_store, unit_vec
+
+from face_hello.auth import AuthResult
+from face_hello.service import _AuthRunner
+
+
+def _bio_fail() -> AuthResult:
+    return AuthResult(False, "x", biometric=True)
+
+
+def _store(tmp_path, **settings):
+    s = make_store(tmp_path, **settings)
+    s.add_profile("alice", unit_vec(1, 0))  # 非空,_run 才会真去认证
+    s.save()
+    return s
+
+
+def _attempt(runner, store):
+    runner.start(None, store)
+    runner._thread.join(timeout=5)
+    result = runner.snapshot()
+    assert result["done"]
+    return result
+
+
+def test_lock_after_max_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr("face_hello.service.authenticate_blocking", lambda *a, **k: _bio_fail())
+    store = _store(tmp_path, lockout_max_fails=3, lockout_seconds=30)
+    r = _AuthRunner()
+    _attempt(r, store)
+    _attempt(r, store)
+    assert r._fails == 2
+    assert r._locked_until == 0.0  # 还没锁
+    _attempt(r, store)            # 第 3 次达阈值
+    assert r._fails == 0           # 锁定时清零
+    assert r._locked_until > time.monotonic()
+
+
+def test_success_resets_fail_count(tmp_path, monkeypatch):
+    results = [_bio_fail(), _bio_fail(), AuthResult(True, "ok", "alice", 0.9, biometric=True)]
+    monkeypatch.setattr("face_hello.service.authenticate_blocking", lambda *a, **k: results.pop(0))
+    store = _store(tmp_path, lockout_max_fails=5, lockout_seconds=30)
+    r = _AuthRunner()
+    _attempt(r, store)
+    _attempt(r, store)
+    assert r._fails == 2
+    _attempt(r, store)            # 成功
+    assert r._fails == 0
+    assert r._locked_until == 0.0
+
+
+def test_infra_error_not_counted(tmp_path, monkeypatch):
+    # biometric=False(如未录入 / 摄像头不可用 / 异常)不计入锁定——红线:不锁死用户
+    monkeypatch.setattr(
+        "face_hello.service.authenticate_blocking",
+        lambda *a, **k: AuthResult(False, "camera fail", biometric=False),
+    )
+    store = _store(tmp_path, lockout_max_fails=3, lockout_seconds=30)
+    r = _AuthRunner()
+    for _ in range(5):
+        _attempt(r, store)
+    assert r._fails == 0
+    assert r._locked_until == 0.0
+
+
+def test_max_fails_zero_disables_lockout(tmp_path, monkeypatch):
+    monkeypatch.setattr("face_hello.service.authenticate_blocking", lambda *a, **k: _bio_fail())
+    store = _store(tmp_path, lockout_max_fails=0, lockout_seconds=30)
+    r = _AuthRunner()
+    for _ in range(10):
+        _attempt(r, store)
+    assert r._fails == 0
+    assert r._locked_until == 0.0
+
+
+def test_start_rejects_while_locked(tmp_path, monkeypatch):
+    # 锁定窗口内 start() 直接回锁定结果,绝不开摄像头
+    def boom(*a, **k):
+        raise AssertionError("locked 时不应调用 authenticate_blocking")
+
+    monkeypatch.setattr("face_hello.service.authenticate_blocking", boom)
+    store = _store(tmp_path, lockout_max_fails=3, lockout_seconds=30, language="zh")
+    r = _AuthRunner()
+    r._locked_until = time.monotonic() + 30
+    result = _attempt(r, store)
+    assert result["success"] is False and "已锁定" in result["reason"]
+
+
+def test_start_runs_after_lock_expires(tmp_path, monkeypatch):
+    ran = {"n": 0}
+
+    def fake_auth(*a, **k):
+        ran["n"] += 1
+        return _bio_fail()
+
+    monkeypatch.setattr("face_hello.service.authenticate_blocking", fake_auth)
+    store = _store(tmp_path, lockout_max_fails=3, lockout_seconds=30, language="zh")
+    r = _AuthRunner()
+    r._locked_until = time.monotonic() - 1  # 已过期
+    _attempt(r, store)
+    assert ran["n"] == 1  # 放行,真的去认证了
