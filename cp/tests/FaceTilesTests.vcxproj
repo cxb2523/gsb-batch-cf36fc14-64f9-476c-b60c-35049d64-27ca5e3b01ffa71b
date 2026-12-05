@@ -19,6 +19,7 @@
   <ItemGroup>
     <ClCompile Include="FaceTilesTests.cpp"/>
     <ClCompile Include="..\CFaceProvider.cpp"/><ClCompile Include="..\CFaceCredential.cpp"/>
+    <ClCompile Include="..\TileImage.cpp"/>
     <ClCompile Include="..\ScanProtocol.cpp"/><ClCompile Include="..\KerbHelpers.cpp"/>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets"/>

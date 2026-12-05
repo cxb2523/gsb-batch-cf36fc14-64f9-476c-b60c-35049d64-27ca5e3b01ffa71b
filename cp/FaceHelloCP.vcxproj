@@ -63,6 +63,7 @@
     <ClCompile Include="dll.cpp" />
     <ClCompile Include="CFaceProvider.cpp" />
     <ClCompile Include="CFaceCredential.cpp" />
+    <ClCompile Include="TileImage.cpp" />
     <ClCompile Include="PipeClient.cpp" />
     <ClCompile Include="ScanProtocol.cpp" />
     <ClCompile Include="LocalAccount.cpp" />
@@ -75,6 +76,7 @@
     <ClInclude Include="helpers.h" />
     <ClInclude Include="CFaceProvider.h" />
     <ClInclude Include="CFaceCredential.h" />
+    <ClInclude Include="TileImage.h" />
     <ClInclude Include="PipeClient.h" />
     <ClInclude Include="PipeTransaction.h" />
     <ClInclude Include="CredVault.h" />

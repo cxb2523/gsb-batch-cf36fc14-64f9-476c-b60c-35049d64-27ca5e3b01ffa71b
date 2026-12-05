@@ -162,11 +162,13 @@ Camera (OpenCV) → Active liveness (MediaPipe FaceLandmarker: EAR blink + solve
 
 ## 🖼️ Custom Lock-screen Avatar
 
-You can drop your own avatar image into the default path `C:\ProgramData\FaceHello`. The program takes the **first** image in that directory, scales and crops it to a square, and places it on the lock-screen tile; newer Windows displays it as a circle automatically.
+You can drop your own avatar image into the default path `C:\ProgramData\FaceHello`. The program tries the images in filename order, uses the **first one that decodes**, rotates it upright from its EXIF orientation tag before cropping (so phone portrait photos no longer show sideways), then scales and crops it to a square for the lock-screen tile; newer Windows displays it as a circle automatically.
 
 - Supports **PNG / JPG / BMP**; a square image is recommended so the edges aren't cropped.
+- EXIF `Orientation` values 1–8 are honored; a missing/corrupt/out-of-range tag — and PNG/BMP without one — means no rotation. Rotation always happens before the crop.
+- Decoded bitmaps are cached by path + file size + modification time in a size-capped cache, so replacing the file is reflected the next time the tile requests its image, without memory growing across repeated swaps.
 - A pure-ASCII path — the Credential Provider running as SYSTEM at the lock screen can read it (it can't access OneDrive / Chinese paths).
-- If no image is found or decoding fails, the tile falls back to the default solid-blue placeholder without affecting unlock.
+- If no image is found or every candidate fails to decode, the tile falls back to the default solid-blue placeholder without affecting unlock.
 
 ![avatar](README_image/touxiang.png)
 

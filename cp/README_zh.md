@@ -43,7 +43,7 @@
 
 ### 磁贴的可定制点
 
-- **自定义头像**：把一张 PNG/JPG/BMP 放进 `C:\ProgramData\FaceHello\`，`GetBitmapValue` 用 WIC 读**第一张**图、按短边居中裁成正方形再缩放到 128×128；读不到 / 解码失败回退纯蓝占位图。该路径是纯 ASCII、SYSTEM 可读（CP 读不了 OneDrive / 中文路径）。
+- **自定义头像**：把 PNG/JPG/BMP 放进 `C:\ProgramData\FaceHello\`，`GetBitmapValue` 按文件名顺序逐张尝试、取**第一张能解码的**（某张损坏会跳过而不是直接失败）。每张图先按 EXIF `Orientation` 标记转正——只认标准的 1–8；标记缺失 / 损坏 / 越界，以及没有方向标记的 PNG/BMP，一律按 1（不旋转）。转正之后才按短边居中裁成正方形再缩放到 128×128，因此手机竖拍照片不会再横躺、也不会裁错区域。解码结果按「路径 + 文件大小 + 修改时间」缓存在有上限的 LRU 里并释放旧位图：文件被替换后，下一次取头像即反映新内容。全部候选都失败（或目录不存在）才回退纯蓝占位图；该回退只影响磁贴外观，绝不影响解锁流程。该路径是纯 ASCII、SYSTEM 可读（CP 读不了 OneDrive / 中文路径）。
 - **多语言**：CP 启动时读 `C:\ProgramData\FaceHello\lang.txt`（控制台改语言时写、服务以 SYSTEM 启动时同步），内容为 `en` 时磁贴标题 / 状态等**自有文案**走英文，否则中文。活体提示（「请向左转头」等）由 Python 服务**已按语言发来**，CP 原样显示。
 - **刷脸启动方式**：管理台写入 `C:\ProgramData\FaceHello\unlock_start_mode.txt`。默认 `signin` 在本地控制台收到 LogonUI 的封面退下信号后启动一次。未收到信号时，可以按「→」。
 - **手动热键**：`manual` 模式下，CP 读取 `hotkey.txt`。支持 `SPACE`、`ENTER`、单个字母或数字；为空时只有「→」会启动刷脸。
@@ -92,6 +92,7 @@ regsvr32 /u FaceHelloCP.dll     # 卸载
 | `helpers.h` | 字段描述符深拷贝（`FieldDescriptorCoAllocCopy`） |
 | `CFaceProvider.{h,cpp}` | `ICredentialProvider`：读取 `auth_scope.txt`，通过 WTS 会话状态区分登录 / 解锁，启用时枚举一个磁贴，并用 `SignalAutoLogon` 触发自动提交 |
 | `CFaceCredential.{h,cpp}` | `ICredentialProviderCredential`：自动和手动启动扫描、可选热键监听、状态刷新、头像 / 语言、`GetSerialization` 解锁 |
+| `TileImage.{h,cpp}` | 头像管线：先应用 EXIF 方向（1–8）再居中裁正方形并缩放、首张可解码回退、按「路径 + 大小 + 修改时间」判变的有上限 LRU 缓存 |
 | `PipeClient.{h,cpp}` | 命名管道客户端（`AuthStart` / `AuthPoll`），管道忙 / 重建空窗时重试 |
 | `CredVault.{h,cpp}` | 从 LSA Secret 读登录密码（`L$FaceHello_<user>`） |
 | `KerbHelpers.{h,cpp}` | 打包 `KERB_INTERACTIVE_UNLOCK_LOGON` + 取 Negotiate 认证包 |

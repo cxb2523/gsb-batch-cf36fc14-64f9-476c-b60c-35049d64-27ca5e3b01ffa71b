@@ -16,7 +16,7 @@
 | 阶段 5:C++ Credential Provider 锁屏集成(磁贴 → 服务 → KERB 解锁) | ✅ 主体完成,真机验证 |
 | 本地账户 + 微软账户(MSA-backed)解锁 | ✅ 端到端验证 |
 | 锁屏期实时活体提示(`auth_start`/`auth_poll` 异步对) | ✅ 完成 |
-| 锁屏磁贴自定义头像(WIC 读 `ProgramData`,回退纯蓝) | ✅ 完成 |
+| 锁屏磁贴自定义头像(WIC 读 `ProgramData`,EXIF 转正后裁切、按文件变化刷新缓存、回退纯蓝) | ✅ 完成 |
 | 锁屏 3 次刷脸重试(按「→」重试),用尽退回密码(CP 侧) | ✅ 完成 |
 | 锁屏刷脸仅由「→」或用户配置热键启动,不再因磁贴预选提前启动 | ✅ 完成 |
 | 横向新版管理台 UI + 服务 / CP / 模型 / 摄像头诊断 | ✅ 完成 |
@@ -168,7 +168,7 @@ Windows Hello 人脸不支持普通摄像头,根本原因不是模型不够好,�
 - [x] **凭据保险箱 `cred_vault`**(LSA Secret 读写)+ 测试 CLI。管理员写 → SYSTEM 读验证通过。
 - [x] **认证服务化**:命名管道 `\\.\pipe\FaceHello`,**单实例串行**,JSON 消息;同步 `ping`/`authenticate`(后者绕过失败锁定,故**仅开发态可用**——安装态拒绝)+ 异步 `auth_start`/`auth_poll`(锁屏边识别边刷活体提示)。客户端 `scripts/auth_client.py` 自测。
 - [x] **C++ Credential Provider**(基于微软 SampleV2CredentialProvider):磁贴枚举、扫描线程轮询、`SignalAutoLogon` 自动提交、`GetSerialization` 读 LSA → KERB 解锁。
-- [x] **锁屏磁贴自定义头像**:CP 用 WIC 读 `C:\ProgramData\FaceHello\` 第一张图(PNG/JPG/BMP)缩放成 128×128,失败回退纯蓝占位。
+- [x] **锁屏磁贴自定义头像**:CP 按文件名顺序取 `C:\ProgramData\FaceHello\` 里第一张可解码的图(PNG/JPG/BMP,损坏候选自动跳过),先按 EXIF 方向(1–8;缺失/越界按 1)转正,再居中裁正方形、缩放到 128×128;按「路径 + 大小 + 修改时间」做有上限的 LRU 缓存,文件被替换后下次即生效;只有全部候选都失败才回退纯蓝占位。
 - [x] **显式启动刷脸**:选中磁贴只显示提示;刷脸由「→」提交路径或可选单键热键启动,热键明文镜像到 `C:\ProgramData\FaceHello\hotkey.txt` 供 CP 读取。
 - [x] **锁屏重试(d 之后)**:刷脸失败后磁贴保留「→」提交按钮作重试入口——最多 3 次(`kMaxFaceAttempts`,任何失败都计数),用尽则停扫描、提示改用密码。Python 服务不变(其自带锁定 5 次/30s 仍是总当たり防御;3 < 5)。
 - [x] **端到端验证**:VM(打快照)+ 真机,**本地账户与微软账户**均成功刷脸解锁。SYSTEM/session-0 进程在锁屏能打开摄像头(服务可作 LocalSystem 常驻)。3 次重试已在真机验证。

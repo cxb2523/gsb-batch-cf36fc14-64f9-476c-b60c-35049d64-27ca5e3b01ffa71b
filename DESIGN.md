@@ -16,7 +16,7 @@ This is the **design & decision record**: why it's built this way, where it stan
 | Stage 5: C++ Credential Provider lock-screen integration (tile → service → KERB unlock) | ✅ main path done, verified on real hardware |
 | Local account + Microsoft account (MSA-backed) unlock | ✅ verified end-to-end |
 | Live liveness prompts at the lock screen (`auth_start`/`auth_poll` async pair) | ✅ done |
-| Custom lock-screen tile avatar (WIC reads `ProgramData`, falls back to solid blue) | ✅ done |
+| Custom lock-screen tile avatar (WIC reads `ProgramData`, EXIF upright then crop, change-aware cache, falls back to solid blue) | ✅ done |
 | Lock-screen 3-attempt face retry (press "→" to retry), then fall back to password (CP-side) | ✅ done |
 | Lock-screen auth starts only from "→" or the configured hotkey, not from tile preselection | ✅ done |
 | Refreshed wide console UI + service / CP / model / camera diagnostics | ✅ done |
@@ -167,7 +167,7 @@ Passive anti-spoofing is enabled (toggle in Settings): during recognition MiniFA
 - [x] **Credential vault `cred_vault`** (LSA Secret read/write) + test CLI. Admin write → SYSTEM read verified.
 - [x] **Service-ization**: named pipe `\\.\pipe\FaceHello`, **single-instance serial**, JSON messages; synchronous `ping`/`authenticate` (the latter bypasses lockout, so it's **dev-only** — rejected in installed mode) + the async pair `auth_start`/`auth_poll` (the lock screen refreshes liveness prompts while recognizing). Self-tested with `scripts/auth_client.py`.
 - [x] **C++ Credential Provider** (based on Microsoft's SampleV2CredentialProvider): tile enumeration, scan-thread polling, `SignalAutoLogon` auto-submit, `GetSerialization` reads the LSA → KERB unlock.
-- [x] **Custom lock-screen tile avatar**: the CP uses WIC to read the first image (PNG/JPG/BMP) in `C:\ProgramData\FaceHello\`, scales it to 128×128, and falls back to a solid blue placeholder on failure.
+- [x] **Custom lock-screen tile avatar**: the CP takes the first decodable image (PNG/JPG/BMP, filename order; a broken candidate is skipped) in `C:\ProgramData\FaceHello\`, rotates it upright from EXIF orientation (1–8; missing/out-of-range = 1) before the center square crop, scales it to 128×128, caches it by path + size + last-write time in a bounded LRU so file replacements are picked up, and falls back to a solid blue placeholder only when every candidate fails.
 - [x] **Explicit auth start**: tile selection only shows the prompt; face auth starts from the "→" submit path or the optional single-key hotkey mirrored to `C:\ProgramData\FaceHello\hotkey.txt`.
 - [x] **Lock-screen retry (post-d)**: on a failed scan the tile keeps the "→" submit button as a retry entry — up to 3 attempts (`kMaxFaceAttempts`, any failure counts), then it stops scanning and prompts the user to use their password. The Python service is unchanged (its own lockout, 5 fails / 30s, stays the brute-force gate; 3 < 5).
 - [x] **End-to-end verification**: VM (snapshotted) + real hardware, **both local and Microsoft accounts** unlock by face successfully. A SYSTEM/session-0 process can open the camera at the lock screen (the service can run as LocalSystem). The 3-attempt retry is verified on real hardware.
