@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   BarChart3,
+  ChevronDown,
   ExternalLink,
   Loader2,
   Package,
@@ -10,6 +11,7 @@ import {
 } from "lucide-react";
 import { Modal } from "./Modal";
 import { useGlobalToast } from "./Toast";
+import { OrderBookDepthHeatmap } from "./OrderBookDepthHeatmap";
 import { getItemIntelligence, openMarketInGame, searchItems } from "../lib/api";
 import { formatISK, formatMargin, formatNumber } from "../lib/format";
 import type { ItemIntelligence, ItemSearchResult } from "../lib/types";
@@ -74,6 +76,52 @@ function MetricCell({
   );
 }
 
+type RecentTradeSort = "default" | "date-desc" | "qty-desc" | "price-desc";
+
+function CollapsibleSection({
+  id,
+  title,
+  icon,
+  headerActions,
+  children,
+  defaultOpen = true,
+}: {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  headerActions?: ReactNode;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          data-testid={`section-toggle-${id}`}
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="group flex min-w-0 items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-eve-accent"
+        >
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-eve-dim transition-transform duration-150 group-hover:text-eve-accent ${
+              open ? "" : "-rotate-90"
+            }`}
+            aria-hidden="true"
+          />
+          {icon}
+          <span className="truncate">{title}</span>
+        </button>
+        {headerActions && (
+          <div className="flex shrink-0 items-center gap-2">{headerActions}</div>
+        )}
+      </div>
+      {open ? children : null}
+    </section>
+  );
+}
+
 function ResultRow({
   item,
   active,
@@ -122,6 +170,7 @@ export function ItemIntelligenceModal({
   const [searchLoading, setSearchLoading] = useState(false);
   const [intelLoading, setIntelLoading] = useState(false);
   const [error, setError] = useState("");
+  const [tradeSort, setTradeSort] = useState<RecentTradeSort>("default");
 
   useEffect(() => {
     if (!open) return;
@@ -197,6 +246,20 @@ export function ItemIntelligenceModal({
       out.push("No archived personal transactions for this type yet.");
     return [...out, ...(intel.warnings ?? [])];
   }, [intel]);
+
+  // Sorting recent trades is local table state: it must not change the
+  // depth heatmap's data/width cache key and therefore must not repaint it.
+  const sortedRecentTrades = useMemo(() => {
+    const trades = [...(intel?.recent_trades ?? [])];
+    if (tradeSort === "qty-desc") {
+      trades.sort((a, b) => b.quantity - a.quantity);
+    } else if (tradeSort === "price-desc") {
+      trades.sort((a, b) => b.unit_price - a.unit_price);
+    } else if (tradeSort === "date-desc") {
+      trades.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    }
+    return trades;
+  }, [intel, tradeSort]);
 
   const handleOpenMarket = async () => {
     if (!selected) return;
@@ -331,17 +394,19 @@ export function ItemIntelligenceModal({
                 ) : intel ? (
                   (() => {
                     const lastTradeDate = intel.personal?.last_trade_date;
-                    const recentTrades = intel.recent_trades ?? [];
+                    const recentTrades = sortedRecentTrades;
                     return (
                       <>
-                        <section>
-                          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-eve-accent">
+                        <CollapsibleSection
+                          id="decision-summary"
+                          title="Decision summary"
+                          icon={
                             <AlertTriangle
                               className="h-4 w-4"
                               aria-hidden="true"
                             />
-                            Decision summary
-                          </div>
+                          }
+                        >
                           <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
                             <MetricCell
                               label="Edge"
@@ -425,13 +490,13 @@ export function ItemIntelligenceModal({
                               ))}
                             </div>
                           )}
-                        </section>
+                        </CollapsibleSection>
 
-                        <section>
-                          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-eve-accent">
-                            <BarChart3 className="h-4 w-4" aria-hidden="true" />
-                            Market snapshot
-                          </div>
+                        <CollapsibleSection
+                          id="market-snapshot"
+                          title="Market snapshot"
+                          icon={<BarChart3 className="h-4 w-4" aria-hidden="true" />}
+                        >
                           <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                             <MetricCell
                               label="Best ask"
@@ -516,6 +581,13 @@ export function ItemIntelligenceModal({
                               value={`${formatISK(intel.market.estimated_spread_value ?? 0)} ISK`}
                             />
                           </div>
+                          <OrderBookDepthHeatmap
+                            typeId={intel.type_id ?? selected.type_id}
+                            regionId={intel.market.region_id || DEFAULT_REGION_ID}
+                            bands={intel.market.depth_bands}
+                            bestBid={intel.market.best_bid}
+                            bestAsk={intel.market.best_ask}
+                          />
                           {(intel.market.depth_bands?.length ?? 0) > 0 && (
                             <div className="mt-2 overflow-hidden border border-eve-border">
                               <table className="w-full text-xs">
@@ -565,13 +637,13 @@ export function ItemIntelligenceModal({
                               </table>
                             </div>
                           )}
-                        </section>
+                        </CollapsibleSection>
 
-                        <section>
-                          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-eve-accent">
-                            <Package className="h-4 w-4" aria-hidden="true" />
-                            30d history
-                          </div>
+                        <CollapsibleSection
+                          id="history-30d"
+                          title="30d history"
+                          icon={<Package className="h-4 w-4" aria-hidden="true" />}
+                        >
                           <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                             <MetricCell
                               label="History days"
@@ -620,16 +692,13 @@ export function ItemIntelligenceModal({
                               value={`${formatISK(intel.history.low_price ?? 0)} / ${formatISK(intel.history.high_price ?? 0)}`}
                             />
                           </div>
-                        </section>
+                        </CollapsibleSection>
 
-                        <section>
-                          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-eve-accent">
-                            <WalletCards
-                              className="h-4 w-4"
-                              aria-hidden="true"
-                            />
-                            Character context
-                          </div>
+                        <CollapsibleSection
+                          id="character-context"
+                          title="Character context"
+                          icon={<WalletCards className="h-4 w-4" aria-hidden="true" />}
+                        >
                           <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                             <MetricCell
                               label="Owned assets"
@@ -688,16 +757,37 @@ export function ItemIntelligenceModal({
                               hint={intel.restock?.reason}
                             />
                           </div>
-                        </section>
+                        </CollapsibleSection>
 
-                        <section>
-                          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-eve-accent">
-                            <WalletCards
-                              className="h-4 w-4"
-                              aria-hidden="true"
-                            />
-                            Personal trading history
-                          </div>
+                        <CollapsibleSection
+                          id="personal-trades"
+                          title="Personal trading history"
+                          icon={<WalletCards className="h-4 w-4" aria-hidden="true" />}
+                          headerActions={
+                            recentTrades.length > 0 ? (
+                              <label
+                                className="flex items-center gap-1.5 text-[10px] font-normal normal-case tracking-normal text-eve-dim"
+                                data-testid="recent-trades-sort-label"
+                              >
+                                Sort
+                                <select
+                                  data-testid="recent-trades-sort"
+                                  value={tradeSort}
+                                  onChange={(event) =>
+                                    setTradeSort(event.target.value as RecentTradeSort)
+                                  }
+                                  className="border border-eve-border bg-eve-input px-1.5 py-1 text-[10px] text-eve-text outline-none focus:border-eve-accent/60"
+                                  aria-label="Sort recent trades"
+                                >
+                                  <option value="default">Default</option>
+                                  <option value="date-desc">Newest first</option>
+                                  <option value="qty-desc">Quantity desc</option>
+                                  <option value="price-desc">Price desc</option>
+                                </select>
+                              </label>
+                            ) : undefined
+                          }
+                        >
                           <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
                             <MetricCell
                               label="Archived rows"
@@ -775,7 +865,10 @@ export function ItemIntelligenceModal({
                           </div>
                           {recentTrades.length > 0 && (
                             <div className="mt-2 overflow-hidden border border-eve-border">
-                              <table className="w-full text-xs">
+                              <table
+                                className="w-full text-xs"
+                                data-testid="recent-trades-table"
+                              >
                                 <thead className="bg-eve-panel text-[10px] uppercase tracking-[0.12em] text-eve-dim">
                                   <tr>
                                     <th className="px-3 py-2 text-left font-medium">
@@ -830,7 +923,7 @@ export function ItemIntelligenceModal({
                               </table>
                             </div>
                           )}
-                        </section>
+                        </CollapsibleSection>
 
                         {diagnostics.length > 0 && (
                           <section className="border border-eve-warning/35 bg-eve-warning/10 px-3 py-2">
