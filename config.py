@@ -160,6 +160,8 @@ RENDER_MODE = os.environ.get("RESOURCES_RENDER", "0") == "1"
 RENDER_TIMEOUT = int(os.environ.get("RESOURCES_RENDER_TIMEOUT", "30"))
 # 渲染捕获接口时提取 API 资源条数上限（Scrapy 渲染中间件 / GUI discover 共用）
 RENDER_API_LIMIT = int(os.environ.get("RESOURCES_RENDER_API_LIMIT", "200"))
+# 渲染截图缩略图最长边上限（像素）：整页 PNG 等比缩放到该尺寸内存 JPEG
+THUMBNAIL_MAX_SIDE = int(os.environ.get("RESOURCES_THUMB_MAX_SIDE", "320"))
 
 # ---------------- Cookie 注入 ----------------
 # 需要登录态的站点（小红书等）：浏览器登录后把 Cookie 头粘贴进 cookies.txt

@@ -264,12 +264,16 @@ class RenderPageMiddleware:
         filters = api_filters_for(url)
         ad = page_adapter(url)
         scroll = ad.scroll_max if ad else 0
-        html, apis = render_page_api(
-            url, api_filters=filters, proxy=proxy, user_agent=ua, scroll_max=scroll)
+        html, apis, screenshot = render_page_api(
+            url, api_filters=filters, proxy=proxy, user_agent=ua,
+            scroll_max=scroll, screenshot=True)
         # 渲染失败 → 回退静态抓取（render_done 已置位，本轮不再渲染）
         if not html:
             return request
         meta = dict(request.meta)
+        # 整页截图随 response.meta 传给 spider 落缩略图（失败仅为空字节）
+        if screenshot:
+            meta["render_screenshot"] = screenshot
         if ad and apis:
             # 空壳平台：从捕获的接口响应直接提取媒体资源挂给 spider
             items = extract_media_from_api(apis, limit=config.RENDER_API_LIMIT,
@@ -278,10 +282,13 @@ class RenderPageMiddleware:
                 meta["render_api_resources"] = items
                 meta["render_api_count"] = len(items)
         from scrapy.http import HtmlResponse
-        return HtmlResponse(
+        # Scrapy 2.20 起 Response 不再接受 meta= 构造参数：先建响应再写 meta
+        response = HtmlResponse(
             url, status=200, headers={}, body=html.encode("utf-8"),
-            encoding="utf-8", request=request, meta=meta,
+            encoding="utf-8", request=request,
         )
+        response.meta.update(meta)
+        return response
 
 
 class RobotsPolicyMiddleware:

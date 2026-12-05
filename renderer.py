@@ -4,10 +4,13 @@
 静态抓取拿不到 JS 渲染后内容的站点，走真实浏览器渲染再交给解析层。
 
 用法：
-    html = render_page(url, proxy=...)        # 渲染一次，失败返回 None
-    html, apis = render_page_api(url, ...)    # 渲染 + 捕获页面发出的 JSON API 响应
-    renderer_available()                      # 浏览器是否就绪
-    close_renderer()                          # 程序退出时释放浏览器进程
+    html = render_page(url, proxy=...)            # 渲染一次，失败返回 None
+    html, apis = render_page_api(url, ...)        # 渲染 + 捕获页面发出的 JSON API 响应
+    html, shot = render_page(url, screenshot=True)
+                                                  # 渲染 + 整页 PNG 截图（失败 shot=b""）
+    html, apis, shot = render_page_api(url, ..., screenshot=True)
+    renderer_available()                          # 浏览器是否就绪
+    close_renderer()                              # 程序退出时释放浏览器进程
 
 实现说明：
 - Playwright 异步 API 跑在模块级专属线程的事件循环里；浏览器【单例复用】
@@ -170,11 +173,14 @@ def _cookie_ctx_for(url: str) -> tuple[list[dict], dict]:
 
 async def _render_async(browser, url, timeout, proxy, user_agent,
                         api_filters: tuple[str, ...] | None = None,
-                        scroll_max: int = 0) -> list:
+                        scroll_max: int = 0,
+                        screenshot: bool = False) -> list:
     """渲染页面；api_filters 非空时同时捕获匹配的接口 JSON 响应。
 
-    返回 [(HTML, [api_json_dict, ...])] 形式以便统一调度；api_filters 为空
-    时与旧 render_page 行为一致（不捕获接口）。
+    返回 [(HTML, [api_json_dict, ...], screenshot_png_bytes)] 形式以便统一
+    调度；api_filters 为空时与旧 render_page 行为一致（不捕获接口）。
+    screenshot=True 时在渲染完成后按当前视口截取整页 PNG；截图失败不影响
+    渲染结果，对应位置返回空字节。
     """
     # 登录态注入：优先按域名作用域 add_cookies（跨域子资源不泄漏 Cookie 头）
     cookie_list, extra_headers = _cookie_ctx_for(url)
@@ -235,7 +241,15 @@ async def _render_async(browser, url, timeout, proxy, user_agent,
         else:
             await _wait_dom_settled(page, budget, started)
         html = await page.content()
-        return [(html, apis)]
+        shot = b""
+        if screenshot:
+            # 整页 PNG（full_page 自动展开到完整文档高度）。截图是渲染的
+            # 附加产物：任何失败都只记空字节，不得拖垮整次渲染。
+            try:
+                shot = await page.screenshot(full_page=True, type="png")
+            except Exception:
+                shot = b""
+        return [(html, apis, shot)]
     finally:
         try:
             await context.close()
@@ -319,8 +333,9 @@ async def _wait_dom_settled(page, budget: float, started: float):
 def _run_render(url: str, timeout: int | None = None, proxy: str | None = None,
                 user_agent: str | None = None,
                 api_filters: tuple[str, ...] | None = None,
-                scroll_max: int = 0):
-    """共享调度：起一次浏览器完成渲染与（可选）API 捕获。"""
+                scroll_max: int = 0,
+                screenshot: bool = False):
+    """共享调度：起一次浏览器完成渲染与（可选）API 捕获、整页截图。"""
     ensure_browsers_path()
     try:
         import playwright  # noqa: F401
@@ -337,28 +352,37 @@ def _run_render(url: str, timeout: int | None = None, proxy: str | None = None,
         return None
     return _run_on_loop(
         _render_async(browser, url, timeout, proxy, user_agent,
-                      api_filters, scroll_max),
+                      api_filters, scroll_max, screenshot),
         budget,
     )
 
 
 def render_page(url: str, timeout: int | None = None, proxy: str | None = None,
-                user_agent: str | None = None, scroll_max: int = 0) -> str | None:
+                user_agent: str | None = None, scroll_max: int = 0,
+                screenshot: bool = False):
     """无头浏览器打开 URL，等待页面 JS 完成首轮渲染，返回渲染后的 HTML。
 
     失败（网络错误/超时/无浏览器）返回 None，不抛异常（调用方静默回退静态模式）。
+
+    screenshot=True 时返回 (HTML, PNG 字节) 二元组，PNG 为按视口截取的整页
+    截图；截图失败不影响渲染结果，对应字节为空串。screenshot=False 时仅
+    返回 HTML，保持历史调用方式不变。
     """
     res = _run_render(url, timeout, proxy, user_agent, api_filters=None,
-                      scroll_max=scroll_max)
+                      scroll_max=scroll_max, screenshot=screenshot)
     if not res:
-        return None
-    return res[0][0]
+        return (None, b"") if screenshot else None
+    html, _apis, shot = res[0]
+    if screenshot:
+        return html, shot
+    return html
 
 
 def render_page_api(url: str, api_filters: tuple[str, ...] | None = None,
                     timeout: int | None = None, proxy: str | None = None,
                     user_agent: str | None = None,
-                    scroll_max: int = 0) -> tuple[str | None, list]:
+                    scroll_max: int = 0,
+                    screenshot: bool = False):
     """渲染页面并捕获接口 JSON 响应。
 
     适用场景：短视频平台这类页面 HTML 是空壳、真实视频/图片数据全部来自
@@ -370,13 +394,18 @@ def render_page_api(url: str, api_filters: tuple[str, ...] | None = None,
     （建议由 platform_adapters 的适配器提供）；为 None 时捕获全部 JSON 响应。
     scroll_max 为滚动次数（列表/信息流站触发加载更多）。
 
-    :returns: (渲染后 HTML, [已解析的 JSON 响应 dict, ...])；失败返回 (None, [])。
+    :returns: screenshot=False（默认）时为 (渲染后 HTML, [JSON dict, ...])；
+        screenshot=True 时追加整页 PNG 截图字节，即
+        (HTML, [JSON dict, ...], PNG bytes)。渲染失败时 HTML 为 None、
+        列表为空、截图字节为空串。截图失败不影响 HTML 与接口捕获。
     """
     res = _run_render(url, timeout, proxy, user_agent, api_filters=api_filters,
-                      scroll_max=scroll_max)
+                      scroll_max=scroll_max, screenshot=screenshot)
     if not res:
-        return None, []
-    html, apis = res[0]
+        return (None, [], b"") if screenshot else (None, [])
+    html, apis, shot = res[0]
+    if screenshot:
+        return html, apis, shot
     return html, apis
 
 

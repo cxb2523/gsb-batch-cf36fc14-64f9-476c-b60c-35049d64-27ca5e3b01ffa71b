@@ -34,6 +34,7 @@ SUITES = {
     "e2e_retry": "下载重试 + failures.json 持久化与清理",
     "e2e_scrapy_stats": "Scrapy CLI 统计闭环:发现/下载/失败分布 + stats.json 落盘",
     "e2e_render": "Playwright 渲染模式(需 chromium)",
+    "e2e_thumbnail": "渲染截图->Pillow 缩略图->thumbs 落盘/缓存/失败隔离(需 chromium)",
     "e2e_douyin_api": "抖音空壳页 e2e:适配器命中强制渲染+接口捕获+提取(需 chromium)",
 }
 

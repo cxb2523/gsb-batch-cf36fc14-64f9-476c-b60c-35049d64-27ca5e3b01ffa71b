@@ -60,14 +60,17 @@ class ImpersonatedDownloadHandler:
         # 渲染模式：起始页标记 render=True 时，先经无头浏览器渲染再解析。
         # 渲染失败（无浏览器/超时/网络）自动回退静态抓取，不阻塞任务。
         if request.meta.get("render"):
-            html = render_page(
+            html, screenshot = render_page(
                 request.url,
                 proxy=config.DEFAULT_PROXY if self._proxy_enabled else None,
                 user_agent=request.headers.get(b"User-Agent", b"").decode(errors="ignore")
                 or None,
+                screenshot=True,
             )
             if html:
-                return HtmlResponse(
+                # 整页截图随 response.meta 传给 spider 落缩略图（失败仅为空字节）
+                # Scrapy 2.20 起 Response 不再接受 meta= 构造参数：先建响应再赋值
+                resp = HtmlResponse(
                     request.url,
                     status=200,
                     headers={},
@@ -75,6 +78,9 @@ class ImpersonatedDownloadHandler:
                     encoding="utf-8",
                     request=request,
                 )
+                if screenshot:
+                    resp.meta["render_screenshot"] = screenshot
+                return resp
         headers = dict(request.headers.to_unicode_dict())
         # 中间件挑选的代理（本机中转或代理池按站绑定）真正生效：
         # 显式传给 FetchSession，与页面请求走同一条池路径

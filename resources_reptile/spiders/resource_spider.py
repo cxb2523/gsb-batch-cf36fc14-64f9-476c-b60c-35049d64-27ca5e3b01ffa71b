@@ -145,6 +145,19 @@ class ResourceSpider(scrapy.Spider):
         detail_links = []
         _get_stats().add_page(1)
 
+        # 渲染模式入口页的整页截图（下载处理器/渲染中间件挂到 response.meta）：
+        # 生成 JPEG 缩略图落到 FILES_STORE/thumbs/，同 URL 命中缓存直接复用。
+        # 缩略图是附加产物：任何失败只记日志，不影响资源发现与下载结果。
+        screenshot = response.meta.get("render_screenshot")
+        if screenshot:
+            store = self.settings.get("FILES_STORE", "downloads")
+            try:
+                from image_thumb import save_thumbnail
+                save_thumbnail(response.url, screenshot, store, logger=self.logger)
+            except Exception as exc:
+                self.logger.warning("渲染缩略图生成失败 %s: %s",
+                                    response.url[:120], exc)
+
         # 空壳平台（抖音/快手/小红书等）：渲染中间件已从捕获的接口响应
         # 提取媒体条目，直接产出，不再对空壳 HTML 做选择器解析
         api_res = response.meta.get("render_api_resources")

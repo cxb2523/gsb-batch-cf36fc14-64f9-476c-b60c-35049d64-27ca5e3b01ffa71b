@@ -13,6 +13,7 @@ discover_common.py，GUI 与 Scrapy spider 共用一套，避免两套发现逻�
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -47,7 +48,6 @@ from discover_common import (  # noqa: F401  兼容外部 `from gui_crawler impo
     video_highres_url,
 )
 from gui_fetch import FetchSession
-from renderer import render_page
 from resources_reptile.utils.user_agents import random_user_agent
 
 # 旧名兼容（本模块内部与历史导入仍引用 _looks_like_image）
@@ -74,6 +74,8 @@ DISPLAY_KIND = {
     "images": "image",
     "videos": "video",
 }
+
+log = logging.getLogger("webscoop.gui_crawler")
 
 
 # ---------------- 失败持久化（断点续爬完整化） ----------------
@@ -279,16 +281,21 @@ class Discoverer:
 
     def __init__(self, session: FetchSession | None = None, render_mode: bool = False,
                  stop_event: threading.Event | None = None,
-                 on_resource: Callable | None = None):
+                 on_resource: Callable | None = None,
+                 outdir: str | None = None):
         self.session = session or FetchSession()
         self.render_mode = render_mode  # 渲染模式：入口页经无头浏览器渲染后再解析
         self.stop_event = stop_event    # 非空时各阶段检查；置位则提前停止并返回已收集部分
         self.on_resource = on_resource  # 每确认一个有效资源就回调（流式上屏）
+        # 渲染截图缩略图落盘目录（其下 thumbs/ 子目录）；None 时只截图不落盘
+        self.outdir = outdir or None
         self.filtered_count = 0  # 本次发现中被过滤的图标/极小文件数
         self.filtered_icons = 0  # 被图标规则过滤的数量
         self.pages_followed = 0  # 本次实际跟随的分页数（>0 表示翻过页）
         self.api_records: list[dict] = []  # 渲染时捕获的接口 JSON（见 render_page_api）
         self._adapter = None  # 当前页面命中的平台适配器（见 platform_adapters）
+        # 最近一次入口页渲染的整页 PNG 截图（供 discover 落缩略图；空字节表示无截图）
+        self.last_screenshot: bytes = b""
 
     @property
     def stopped(self) -> bool:
@@ -320,14 +327,16 @@ class Discoverer:
 
     def _render_once(self, url: str, proxy: str | None, capture_api: bool,
                      filters, scroll: int):
-        """单次渲染尝试：成功返回 Html 或响应，失败返回 None。"""
+        """单次渲染尝试：成功返回 (Html, apis, 截图PNG字节)，失败返回 (None, [], b"")。"""
         if capture_api:
             from renderer import render_page_api
-            html, apis = render_page_api(url, api_filters=filters, proxy=proxy,
-                                         scroll_max=scroll)
-            return html, apis
-        html = render_page(url, proxy=proxy)
-        return html, []
+            html, apis, shot = render_page_api(
+                url, api_filters=filters, proxy=proxy,
+                scroll_max=scroll, screenshot=True)
+            return html, apis, shot
+        from renderer import render_page
+        html, shot = render_page(url, proxy=proxy, screenshot=True)
+        return html, [], shot
 
     def _fetch_page(self, url: str, render: bool = False, capture_api: bool = False):
         """容错获取页面，失败返回 None（分页时单页失败不中断整体）。
@@ -335,6 +344,7 @@ class Discoverer:
         render=True 时先用无头浏览器渲染（JS 动态加载站），失败自动回退静态。
         capture_api=True 时（短视频签名接口站）渲染并捕获页面发出的 JSON 接口
         响应到 self.api_records，供 discover 尾部做 API 资源提取。
+        渲染成功的整页 PNG 截图存到 self.last_screenshot（供缩略图落盘）。
         """
         if render:
             from platform_adapters import api_filters_for, page_adapter
@@ -343,11 +353,14 @@ class Discoverer:
             scroll = ad.scroll_max if ad else 0
             # 完整回退链：本机中转 → 代理池按站 → 直连（与 FetchSession 同语义）
             for cand in self._render_proxy_chain(url):
-                html, apis = self._render_once(url, cand, capture_api, filters,
-                                               scroll)
+                html, apis, shot = self._render_once(url, cand, capture_api,
+                                                     filters, scroll)
                 if html:
                     if capture_api:
                         self.api_records.extend(apis)
+                    if shot:
+                        # 只保留成功渲染的截图；截图失败（空字节）不覆盖已有值
+                        self.last_screenshot = shot
                     return _RenderedPage(html, url)
                 # 池代理渲染失败：吊销换下一个候选（只管池代理，DEFAULT_PROXY/直连不吊销）
                 if cand and cand != config.DEFAULT_PROXY:
@@ -381,6 +394,7 @@ class Discoverer:
         render = bool(self.render_mode or self._adapter)
         capture_api = bool(self._adapter)
         self.api_records = []
+        self.last_screenshot = b""
         first = self._fetch_page(page_url, render=render, capture_api=capture_api)
         if first is None:
             raise requests.HTTPError(f"页面加载失败：{page_url}")
@@ -392,6 +406,16 @@ class Discoverer:
                          size=len(first.content or b""),
                          content_type=ctype)
             return [r], page_url
+
+        # 渲染模式截图 -> 下载目录 thumbs/ 下的 JPEG 缩略图（同 URL 命中缓存复用）。
+        # 缩略图是附加能力：任何失败只记日志，不影响后续资源发现结果。
+        if render and self.outdir and self.last_screenshot:
+            try:
+                from image_thumb import save_thumbnail
+                save_thumbnail(first.url or page_url, self.last_screenshot,
+                               self.outdir, logger=log)
+            except Exception as exc:
+                log.warning("渲染缩略图生成失败 url=%s: %s", page_url[:120], exc)
 
         soup = first.soup
         # 复用 discover_common 的标题提取（h1/title/og:title）

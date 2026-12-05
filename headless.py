@@ -113,7 +113,8 @@ def run_discover(task: Task) -> None:
             break
         try:
             discoverer = Discoverer(render_mode=bool(task.data.get("render")),
-                                    stop_event=task.cancel_event)
+                                    stop_event=task.cancel_event,
+                                    outdir=task.data.get("outdir") or None)
             resources, title = discoverer.discover(url)
             task.title = task.title or (title or "")
             for r in resources:
@@ -156,16 +157,17 @@ def discover_and_download(urls: list[str], outdir: str, render: bool = False,
                           workers: int | None = None) -> dict:
     """CLI 同步路径：发现 + 下载一体化，返回汇总统计。"""
     from config import INFORMATION_DIR
+    outdir = outdir or INFORMATION_DIR
     discoveries: list[dict] = []
     per_url_errors: list[str] = []
     for url in urls:
         try:
-            discoverer = Discoverer(render_mode=render, stop_event=threading.Event())
+            discoverer = Discoverer(render_mode=render,
+                                    stop_event=threading.Event(), outdir=outdir)
             resources, _title = discoverer.discover(url)
             discoveries.extend(r.to_dict() for r in resources)
         except Exception as exc:
             per_url_errors.append(f"{url}: {type(exc).__name__}: {exc}")
-    outdir = outdir or INFORMATION_DIR
     stats = {"urls": len(urls), "found": len(discoveries),
              "errors": per_url_errors, "outdir": outdir,
              "downloaded": 0, "failed": 0, "failed_names": []}

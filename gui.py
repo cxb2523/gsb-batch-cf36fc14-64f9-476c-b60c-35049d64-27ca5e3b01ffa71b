@@ -875,7 +875,9 @@ class ResourceApp:
                             break
                         d = Discoverer(session=self._make_session(),
                                        render_mode=True, stop_event=ev,
-                                       on_resource=self._follow_add_live)
+                                       on_resource=self._follow_add_live,
+                                       outdir=self.outdir_var.get().strip()
+                                       or INFORMATION_DIR)
                         try:
                             d.discover(u)
                             ok_pages += 1
@@ -1004,7 +1006,8 @@ class ResourceApp:
         try:
             d = Discoverer(session=self.session, render_mode=self.render_var.get(),
                            stop_event=self._stop_event,
-                           on_resource=self._add_resource_live)
+                           on_resource=self._add_resource_live,
+                           outdir=self.outdir_var.get().strip() or INFORMATION_DIR)
 
             def prog(done, total, msg):
                 self.queue.put(("probe", f"{msg}: {done}/{total}"))
@@ -1069,7 +1072,9 @@ class ResourceApp:
                                         f"{u[:60]}…"))
                 d = Discoverer(session=self.session, render_mode=True,
                                stop_event=self._stop_event,
-                               on_resource=self._add_resource_live)
+                               on_resource=self._add_resource_live,
+                               outdir=self.outdir_var.get().strip()
+                               or INFORMATION_DIR)
                 try:
                     resources, _title = d.discover(u)
                     ok += 1
