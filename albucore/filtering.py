@@ -56,6 +56,20 @@ def _opencv_working_image(
     return image.copy(order="C") if copy else image
 
 
+def _pack_c_contiguous(
+    image: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
+) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
+    """Return a packed C-contiguous workspace for an OpenCV read.
+
+    Reverse slices, padded/offset views and column-major arrays are non-contiguous. OpenCV's strided
+    Mat kernels can take a different SIMD tail and rounding than the packed contiguous path (for
+    ``cv2.transform`` this surfaces as 1-ULP word differences against the packed reference), so such
+    views are copied into an independent C-order buffer. Contiguous arrays are returned unchanged to
+    keep the zero-copy hot path; the caller owns any destination buffer.
+    """
+    return image if image.flags.c_contiguous else image.copy(order="C")
+
+
 def _identity_morphology_copy(
     image: ImageArrayT,
     kernel: NDArray[Any],
@@ -277,13 +291,20 @@ def linear_transformation_rgb(img: ImageArrayT, transformation_matrix: NDArray[A
     is_half = input_dtype.type is np.float16
     working = _opencv_working_image(img, copy=False)
     if working.ndim == 3:
+        # Pack reversed/offset/column-major views before cv2.transform: its strided-Mat path rounds
+        # differently from the packed OpenCV reference, and the float16 widening is already a fresh
+        # writable float32 buffer (so the in-place dst below never aliases the caller's pixels).
+        source = _pack_c_contiguous(working)
         result = cast(
             "NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]",
-            cv2.transform(working, transformation_matrix, dst=working if is_half else None),
+            cv2.transform(source, transformation_matrix, dst=source if is_half else None),
         )
     else:
         original_shape = working.shape
+        # reshape already materializes a packed copy for incompatible layouts; make packing explicit
+        # so the batch path matches the packed OpenCV reference for every supported view.
         transformed = working.reshape(-1, working.shape[2], working.shape[3])
+        transformed = _pack_c_contiguous(transformed)
         transformed = cast(
             "NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]",
             cv2.transform(transformed, transformation_matrix, dst=transformed if is_half else None),
