@@ -62,6 +62,7 @@ Order: rows listed by more sources first, then in the order the sources gave the
 | `new_since_previous_run` | integer or null | rows that were not in the previous run; `null` on the first run |
 | `first_seen_tracked_since` | string, UTC | when `first_seen` tracking began |
 | `geoip` | object | `database` (name and month, or `null`), `license`, `located` (rows with a country) |
+| `map` | object | status of `proxies/map.png` for this run; see [Map](#mappng) |
 
 ## History (not published)
 
@@ -75,6 +76,24 @@ in `stats.json` moves to that run.
 ## `countries/XX.txt`
 
 Proxies whose listed IP is in country `XX` (see `country` above), one `scheme://ip:port` per line. Files are rebuilt every run; a country with no proxies has no file.
+
+## `map.png`
+
+A 1200×684 RGB PNG world choropleth at equirectangular projection, rebuilt by `scripts/worldmap.py` from the `countries` counts in the same run's `stats.json` (the basemap is the hand-made sample in `scripts/country_shapes.py`; rendering uses only the Python standard library). Each modeled country is filled with a fixed count-bin color (`0`/missing → neutral no-data gray; then `1–4`, `5–14`, `15–49`, `50–149`, `150–499`, `500+`); the legend strip is part of the image. Because the PNG is rendered from scratch and replaced atomically, a country absent from a run shows the no-data color and never keeps a stale fill.
+
+The `map` object in `stats.json` records the outcome:
+
+| Field | Meaning |
+|---|---|
+| `updated` | `true` when `map.png` was freshly written in this run; `false` when rendering or the basemap read failed and the previous `map.png` was kept |
+| `file` | always `"proxies/map.png"` |
+| `width`, `height`, `map_height` | PNG dimensions and the height of the map area above the legend strip |
+| `basemap_countries` | country codes present in the basemap |
+| `countries_with_proxies` | basemap countries whose count in this run is positive (only on success) |
+| `scale` | color-scale identifier, currently `"count-bins-v1"` (only on success) |
+| `error` | `ExceptionType: message` when `updated` is `false` |
+
+A map failure is non-fatal: `merge.py` logs it, finishes the release and leaves the old map file untouched. `XX` (unlocated) is a stats key but not a map country.
 
 ## Badges
 

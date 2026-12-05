@@ -17,6 +17,12 @@ The proxies are **collected, not tested**: this job never connects to them. Free
 [![Updated](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FFusionProxies%2Ffree-proxy-list%2Fmain%2Fproxies%2Fbadges%2Fupdated.json)](https://github.com/FusionProxies/free-proxy-list/commits/main)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
+<p align="center">
+  <img src="proxies/map.png" alt="World map shaded by the number of proxies per country in the latest run" width="1200">
+</p>
+
+*Country choropleth of the latest run's [`stats.json`](proxies/stats.json): green shades are proxy-count bins (1–4, 5–14, 15–49, 50–149, 150–499, 500+); gray is a country with zero proxies or no data in this run. The map is rebuilt every 30 minutes together with the [`proxies/countries/`](proxies/countries) shards by [`scripts/merge.py`](scripts/merge.py), using the self-made sample boundaries in [`scripts/country_shapes.py`](scripts/country_shapes.py) and the standard-library-only renderer in [`scripts/worldmap.py`](scripts/worldmap.py). If rendering fails, the previous map stays online and `stats.json` records `"map": {"updated": false}`.*
+
 If this list saves you time, a ⭐ helps other developers find it.
 
 ## Current list

@@ -7,7 +7,9 @@ merges them without duplicates and writes proxies/:
 - which source lists named each proxy, and when it first appeared here;
 - the country of each listed IP from the DB-IP Lite database (a lookup, not a test);
 - counts per protocol, country and source in proxies/stats.json, shields.io badges and the
-  stats block in README.md.
+  stats block in README.md;
+- proxies/map.png, an equirectangular choropleth of the country counts in stats.json
+  (scripts/worldmap.py + the hand-made sample basemap scripts/country_shapes.py).
 
 No proxy is connected to: every entry has the status "collected" (listed by a source in the
 latest run). To build a checked list instead (working proxies only, with speed, exit country
@@ -32,6 +34,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import geoip
+import worldmap
 from update import PROTOCOLS, ROOT, SOURCES, download_with_sources
 
 SCHEMA_VERSION = 2
@@ -234,6 +237,14 @@ def main(root: Path = ROOT, now: Optional[datetime] = None,
         for r in rows:
             w.writerow({**r, "sources": ";".join(r["sources"])})
     (out / "stats.json").write_text(json.dumps(st, indent=1) + "\n", encoding="utf-8", newline="\n")
+
+    # Country choropleth for the top of README. It reads the stats.json just written, so the
+    # picture matches this run exactly; worldmap catches every failure and keeps the previous
+    # map.png. The status is folded back into stats.json so readers can tell whether the map
+    # was rebuilt (map.updated) or the old file was retained after a render/basemap failure.
+    st["map"] = worldmap.update_published_map(out)
+    (out / "stats.json").write_text(json.dumps(st, indent=1) + "\n", encoding="utf-8", newline="\n")
+
     state.mkdir(parents=True, exist_ok=True)
     history_path.write_text(json.dumps(new_history, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
 
