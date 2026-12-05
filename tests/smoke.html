@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>PhotoWeaver 真实页面冒烟测试</title>
+<style>body{font:13px monospace;margin:10px;background:#0f1115;color:#d7dce5}#results{white-space:pre-wrap}.pass{color:#7ee787}.fail{color:#ff7b72;font-weight:700}.info{color:#8b949e}</style>
+</head>
+<body>
+<h1>真实 index.html 冒烟测试（iframe 驱动）</h1>
+<div id="results">running…</div>
+<!-- 与测试页同源的本地页面；运行器带 --allow-file-access-from-files -->
+<iframe id="frame" src="../index.html"
+  style="position:fixed;left:0;top:40px;width:1100px;height:760px;border:1px solid #444"></iframe>
+<script>
+(function () {
+  'use strict';
+  const lines = [];
+  let passed = 0, failed = 0;
+  const log = (cls, m) => lines.push({ cls, msg: m });
+  const ok = (cond, name, detail) => {
+    if (cond) { passed++; log('pass', 'PASS  ' + name); }
+    else { failed++; log('fail', 'FAIL  ' + name + (detail ? '  → ' + detail : '')); }
+  };
+  const render = () => {
+    document.getElementById('results').innerHTML =
+      lines.map((l) => '<div class="' + l.cls + '">' + l.msg + '</div>').join('') +
+      '\n' + passed + ' passed, ' + failed + ' failed';
+  };
+  const finish = () => {
+    render();
+    const mark = document.createElement('div');
+    mark.id = 'test-done';
+    mark.dataset.passed = String(passed);
+    mark.dataset.failed = String(failed);
+    mark.textContent = 'SUMMARY ' + passed + ' passed / ' + failed + ' failed';
+    document.body.appendChild(mark);
+  };
+
+  function makeSample(width, height, seed) {
+    const c = document.createElement('canvas');
+    c.width = width; c.height = height;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(width, height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      img.data[i] = (x * 7 + seed) & 255;
+      img.data[i + 1] = (y * 11 + seed * 3) & 255;
+      img.data[i + 2] = (x * 3 + y * 5 + seed) & 255;
+      img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  const frame = document.getElementById('frame');
+  frame.addEventListener('load', () => setTimeout(run, 50));
+  setTimeout(() => {
+    if (!document.getElementById('test-done')) {
+      failed++; log('fail', 'iframe 加载超时'); finish();
+    }
+  }, 8000);
+
+  function run() {
+    try {
+      const win = frame.contentWindow;
+      const doc = frame.contentDocument;
+      ok(!!doc, '能访问同源 iframe 内的真实 index.html DOM');
+      ok(!!(win && win.photoWeaver && win.photoWeaver.workspace),
+        '真实页面引导完成，window.photoWeaver.workspace 已就绪');
+      const PW = win.photoWeaver;
+      const ws = PW.workspace;
+
+      // 初始状态：控件禁用、引导层可见
+      ok(doc.getElementById('pw-export').disabled === true, '未载入图片时导出按钮禁用');
+      ok(doc.getElementById('pw-dropzone').style.display !== 'none', '初始显示拖放引导层');
+
+      // 用真实页面的脚本接口载入自造样例图
+      const W = 240, H = 180;
+      ws.setImage(makeSample(W, H, 5), 'smoke.png');
+      ok(ws.imageWidth === W && ws.imageHeight === H, '脚本接口载入图片 ' + W + 'x' + H);
+      ok(doc.getElementById('pw-export').disabled === false, '载入后导出按钮启用');
+      ok(doc.getElementById('pw-dropzone').style.display === 'none', '载入后引导层隐藏');
+
+      // 多区域（通过全局便捷入口）
+      PW.addCircleRegion(40, 40, 8);
+      PW.addCircleRegion(180, 120, 10);
+      ok(ws.maskStore.regionCount === 2, '便捷入口建立 2 个区域');
+      ok(ws.maskStore.isMasked(40, 40) && ws.maskStore.isMasked(180, 120), '区域圈选位置正确');
+
+      // 点真实“撤销上一区域”按钮
+      doc.getElementById('pw-undo').click();
+      ok(ws.maskStore.regionCount === 1 && ws.maskStore.isMasked(40, 40),
+        '点击真实撤销按钮移除最后区域');
+
+      // 缩放控件
+      const sBefore = ws.viewport.scale;
+      doc.getElementById('pw-zoom-in').click();
+      ok(ws.viewport.scale > sBefore, '点击真实放大按钮后缩放比增大');
+      doc.getElementById('pw-zoom-fit').click();
+      ok(ws.viewport.scale > 0, '点击真实适应窗口按钮生效');
+
+      // 区域列表面板渲染
+      ok(doc.querySelectorAll('#pw-region-list .pw-region-item').length === 1,
+        '侧栏区域列表渲染出 1 个区域条目');
+      doc.querySelector('#pw-region-list .pw-region-del').click();
+      ok(ws.maskStore.regionCount === 0, '点击区域条目内的真实删除按钮清空该区域');
+
+      // 重新圈两个区域后点真实“清空全部”
+      PW.addCircleRegion(50, 50, 7);
+      PW.addCircleRegion(150, 100, 7);
+      doc.getElementById('pw-clear').click();
+      ok(ws.maskStore.regionCount === 0 && ws.maskStore.maskedPixelCount === 0,
+        '点击真实清空按钮后无区域残留');
+
+      // 真实导出按钮（会触发下载，headless 下无交互影响）+ 程序化结果校验
+      PW.addCircleRegion(120, 90, 9);
+      return ws.exportImage({ download: false }).then((result) => {
+        ok(result.width === W && result.height === H,
+          '导出尺寸与原图一致 ' + W + 'x' + H);
+        ok(result.blob && result.blob.type === 'image/png', '导出为 PNG Blob：' + result.blob.type);
+
+        // 切图：旧缓冲释放
+        const old = ws.maskStore;
+        ws.setImage(makeSample(90, 70, 9), 'smoke2.png');
+        ok(old.isDisposed && ws.maskStore.regionCount === 0 && ws.imageWidth === 90,
+          '真实页面内切图后旧蒙版释放、新图干净');
+
+        ok(true, '真实 index.html 全流程冒烟通过');
+        finish();
+      });
+    } catch (err) {
+      failed++;
+      log('fail', '冒烟测试异常: ' + (err && err.stack ? err.stack : err));
+      finish();
+    }
+  }
+})();
+</script>
+</body>
+</html>

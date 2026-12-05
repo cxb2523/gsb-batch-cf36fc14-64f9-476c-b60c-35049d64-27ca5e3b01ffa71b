@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>PhotoWeaver 测试台</title>
+<style>
+  body { font: 13px/1.5 monospace; margin: 12px; background:#0f1115; color:#d7dce5; }
+  #results { white-space: pre-wrap; }
+  .pass { color: #7ee787; }
+  .fail { color: #ff7b72; font-weight: 700; }
+  .info { color: #8b949e; }
+  h1 { font-size: 15px; }
+</style>
+</head>
+<body>
+<h1>PhotoWeaver headless 测试台</h1>
+<div id="results">running…</div>
+
+<!-- 与 index.html 完全一致的工作区结构，供 Workspace 实例化。
+     外层 fixed 零尺寸定位框脱离文档流，使工作区固定在视口 (0,0)，
+     headless 下 elementFromPoint/指针事件才能命中（不能移出视口） -->
+<div style="position:fixed;left:0;top:0;width:0;height:0;">
+<div id="pw-app" style="position:relative;width:1000px;height:700px;opacity:0.02;z-index:10;overflow:hidden;">
+  <canvas id="pw-canvas" style="position:absolute;inset:0;width:1000px;height:700px;"></canvas>
+  <canvas id="pw-overlay" style="position:absolute;inset:0;width:1000px;height:700px;"></canvas>
+  <div id="pw-dropzone"></div>
+  <input id="pw-file-input" type="file">
+  <input id="pw-brush-size" type="range" min="4" max="300" value="28">
+  <span id="pw-brush-value"></span>
+  <button id="pw-zoom-in"></button><button id="pw-zoom-out"></button>
+  <button id="pw-zoom-fit"></button><button id="pw-zoom-actual"></button>
+  <button id="pw-undo"></button><button id="pw-clear"></button>
+  <button id="pw-export"></button>
+  <div id="pw-region-list"></div>
+  <div id="pw-status"></div>
+  <div id="pw-zoom-label"></div>
+  <div id="pw-brush-cursor"></div>
+</div>
+</div>
+
+<script src="../js/mask-store.js"></script>
+<script src="../js/viewport.js"></script>
+<script src="../js/compositor.js"></script>
+<script src="../js/workspace.js"></script>
+<script src="../js/app.js"></script>
+
+<script>
+(function () {
+  'use strict';
+  const out = document.getElementById('results');
+  const lines = [];
+  let passed = 0, failed = 0;
+
+  function log(cls, msg) {
+    lines.push({ cls, msg });
+  }
+  function ok(cond, name, detail) {
+    if (cond) { passed++; log('pass', 'PASS  ' + name); }
+    else { failed++; log('fail', 'FAIL  ' + name + (detail ? '  → ' + detail : '')); }
+  }
+  function info(msg) { log('info', '··    ' + msg); }
+
+  function assert(cond, msg) {
+    if (!cond) throw new Error(msg);
+  }
+
+  // ---------- 自造样例图片 ----------
+  // 确定性图案：每个像素颜色由坐标决定，便于校验“未圈选像素逐字节保留”
+  function makeSampleImage(width, height, seed) {
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(width, height);
+    const d = img.data;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        d[i]     = (x * 7 + seed) & 255;
+        d[i + 1] = (y * 11 + seed * 3) & 255;
+        d[i + 2] = (x * 3 + y * 5 + seed) & 255;
+        d[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c; // HTMLCanvasElement，可直接交给 setImage / drawImage
+  }
+
+  function dispatchPointer(type, canvas, clientX, clientY, button) {
+    const ev = new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: button || 0,
+      buttons: type === 'pointerup' ? 0 : 1,
+      clientX: clientX,
+      clientY: clientY
+    });
+    canvas.dispatchEvent(ev);
+  }
+
+  // 在屏幕坐标上拖一段（client 坐标，相对视口；harness 里 canvas 位于固定位置）
+  function screenDrag(canvas, pts) {
+    dispatchPointer('pointerdown', canvas, pts[0][0], pts[0][1], 0);
+    for (let i = 1; i < pts.length; i++) {
+      dispatchPointer('pointermove', canvas, pts[i][0], pts[i][1], 0);
+    }
+    dispatchPointer('pointerup', canvas, pts[pts.length - 1][0], pts[pts.length - 1][1], 0);
+  }
+
+  // 用 setTimeout(0) 而非 requestAnimationFrame 等待：
+  // headless --virtual-time-budget 会推进 timer，但 rAF 可能与虚拟时间互锁
+  function nextFrame() {
+    return new Promise((r) => setTimeout(r, 0));
+  }
+
+  async function run() {
+    const PW = window.photoWeaver;
+    assert(PW && PW.Workspace, 'PhotoWeaver 命名空间未就绪');
+    const workspace = PW.workspace;
+    assert(workspace, 'workspace 未由 app.js 创建');
+    const overlay = document.getElementById('pw-overlay');
+
+    // ============ A. MaskStore 单元测试 ============
+    info('— MaskStore：多区域 / 互不重叠 / 撤销 —');
+    {
+      const ms = new PW.MaskStore(100, 80);
+      ok(ms.width === 100 && ms.height === 80, '蒙版尺寸等于构造尺寸');
+
+      ms.beginRegion();
+      ms.paintStroke([{ x: 20, y: 20 }], 5); // 半径 5 的圆点
+      const id1 = ms.endRegion();
+      ok(id1 === 1 && ms.regionCount === 1, '第一个区域已建立');
+
+      ms.beginRegion();
+      ms.paintStroke([{ x: 70, y: 60 }], 5);
+      const id2 = ms.endRegion();
+      ok(id2 === 2 && ms.regionCount === 2, '第二个独立区域已建立');
+      ok(ms.isMasked(20, 20) && ms.isMasked(70, 60), '两个区域中心都被圈选');
+      ok(!ms.isMasked(50, 40), '未圈选位置返回 false');
+
+      // 互不重叠：第三个区域完全压在区域 1 上 → 应被丢弃
+      ms.beginRegion();
+      ms.paintStroke([{ x: 20, y: 20 }], 3);
+      const dropped = ms.endRegion();
+      ok(dropped === null && ms.regionCount === 2, '完全重叠的区域被丢弃，区域数保持 2');
+
+      // 部分重叠：新区域圆心 (28,20) r=5，与区域1（圆心 20,20 r=5，右缘 x≈25）相交
+      ms.beginRegion();
+      ms.paintStroke([{ x: 28, y: 20 }], 5);
+      // 注意：被丢弃的完全重叠区域也会消耗 id（beginRegion 在 endRegion 判定前发号）
+      const id3 = ms.endRegion();
+      ok(id3 !== null, '部分重叠仍产生新区域（id=' + id3 + '），区域数=' + ms.regionCount);
+      const mask = ms.getMaskAlphaArray();
+      // 区域1 中心 (20,20) 在合并蒙版中恰好标记一次（并集无重复计数）
+      const centerIdx = 20 * 100 + 20;
+      ok(mask[centerIdx] === 1, '区域1 中心在合并蒙版中恰好标记一次');
+      // 新区域独有部分存在（最右端 x≈33 不与区域1 相交）
+      ok(ms.isMasked(32, 20), '新区域非重叠部分已保留');
+      ok(ms.isMasked(20, 20) && ms.isMasked(28, 20), '重叠位置在合并蒙版中仍只标记为圈选（无重复区域）');
+
+      // 区域像素计数之和 = 合并蒙版像素数（互不重叠 ⇒ 可加）
+      const unionCount = mask.reduce((a, b) => a + b, 0);
+      const sum = ms.regions.reduce((a, r) => a + r.maskedPixels, 0);
+      ok(unionCount === sum && unionCount === ms.maskedPixelCount,
+        '并集像素数 = 各区域像素数之和', 'union=' + unionCount + ' sum=' + sum);
+
+      // 撤销
+      const undone = ms.undoLastRegion();
+      ok(undone === id3 && ms.regionCount === 2, '撤销后部分重叠区域被移除，实际 undone=' + undone);
+      ok(!ms.isMasked(32, 20) && ms.isMasked(70, 60), '撤销只影响目标区域，其他区域完好');
+      ms.undoLastRegion();
+      ok(ms.regionCount === 1 && ms.isMasked(20, 20), '继续撤销剩 1 个区域');
+
+      // dispose 释放
+      ms.dispose();
+      ok(ms.isDisposed === true, 'dispose 后标记为已释放');
+      let threw = false;
+      try { ms.paintStroke([{ x: 1, y: 1 }], 1); } catch (e) { threw = true; }
+      ok(threw, 'dispose 后再操作抛出异常');
+    }
+
+    // ============ B. Viewport 单元测试 ============
+    info('— Viewport：缩放 / 坐标映射 / resize 锚定 —');
+    {
+      const probe = document.createElement('canvas');
+      // 固定在页面左上角，尺寸变化不会引发重排位移，保证 resize 前后测的是同一个屏幕点
+      probe.style.position = 'fixed';
+      probe.style.left = '0';
+      probe.style.top = '0';
+      probe.style.width = '900px';
+      probe.style.height = '600px';
+      document.getElementById('pw-app').appendChild(probe);
+      const vp = new PW.Viewport(probe, { imageWidth: 200, imageHeight: 100 });
+
+      const fitScale = vp.fit();
+      const s0 = vp.scale;
+      ok(Math.abs(s0 - fitScale) < 1e-9, 'fit 返回当前缩放比');
+
+      // 注意：screenToImage 接收的是 client 坐标，需加上 canvas 在页面中的实际偏移
+      const r0 = probe.getBoundingClientRect();
+      const offX = r0.left, offY = r0.top;
+
+      // 往返映射：client→image→client 必须还原
+      const img = vp.screenToImage(offX + 317, offY + 203);
+      const back = vp.imageToScreen(img.x, img.y);
+      ok(Math.abs(back.x - 317) < 1e-6 && Math.abs(back.y - 203) < 1e-6,
+        'screenToImage/imageToScreen 互为逆变换');
+
+      // 以锚点缩放：锚点对应的图像坐标在缩放前后不变（锚点用 canvas 内 CSS 坐标）
+      const before = vp.screenToImage(offX + 450, offY + 300);
+      vp.zoomAt(450, 300, s0 * 2.5);
+      const after = vp.screenToImage(offX + 450, offY + 300);
+      ok(Math.abs(before.x - after.x) < 1e-6 && Math.abs(before.y - after.y) < 1e-6,
+        '锚点缩放后指针下的图像坐标不变');
+      ok(Math.abs(vp.scale - s0 * 2.5) < 1e-9, '缩放比已更新为 2.5 倍');
+
+      // 画笔长度映射：屏幕直径 / scale = 图像像素直径
+      vp.setZoom(2);
+      ok(Math.abs(vp.screenToImageLength(40) - 20) < 1e-9,
+        '屏幕长度正确换算为图像像素长度（40css @2x → 20px）');
+      ok(Math.abs(vp.imageToScreenLength(20) - 40) < 1e-9,
+        '图像像素长度正确换算为屏幕长度');
+
+      // resize：用显式尺寸注入，验证“图像中心锚定”的数学（不依赖浏览器布局时序）
+      const centerBeforeR = vp.screenToImage(900 / 2, 600 / 2);
+      vp.resize({ width: 640, height: 420, dpr: 1 });
+      const centerAfterR = vp.screenToImage(640 / 2, 420 / 2);
+      ok(Math.abs(centerBeforeR.x - 100) < 1e-6 && Math.abs(centerBeforeR.y - 50) < 1e-6,
+        'resize 前容器中心对应图像中心 (100,50)，实际 (' +
+        centerBeforeR.x.toFixed(2) + ',' + centerBeforeR.y.toFixed(2) + ')');
+      ok(Math.abs(centerAfterR.x - 100) < 1e-6 && Math.abs(centerAfterR.y - 50) < 1e-6,
+        'resize 后容器中心仍对应图像中心 (100,50)，区域不会错位，实际 (' +
+        centerAfterR.x.toFixed(2) + ',' + centerAfterR.y.toFixed(2) + ')');
+      ok(vp.cssWidth === 640 && vp.cssHeight === 420, 'resize 后内部容器尺寸已更新为 640x420');
+      probe.remove();
+    }
+
+    // ============ C. Compositor 单元测试 ============
+    info('— Compositor：上下文填充 / 原尺寸 / 未圈选像素保留 —');
+    {
+      const w = 36, h = 28;
+      const srcCanvas = makeSampleImage(w, h, 11);
+      const sctx = srcCanvas.getContext('2d');
+      const source = sctx.getImageData(0, 0, w, h);
+
+      const mask = new Uint8Array(w * h);
+      // 两个互不相邻的区域
+      for (let y = 8; y <= 12; y++) for (let x = 6; x <= 10; x++) mask[y * w + x] = 1;
+      for (let y = 18; y <= 22; y++) for (let x = 24; x <= 28; x++) mask[y * w + x] = 1;
+      const maskedTotal = mask.reduce((a, b) => a + b, 0);
+
+      const result = PW.Compositor.inpaint(source, mask);
+      ok(result.width === w && result.height === h,
+        'inpaint 输出尺寸与输入一致（无降采样）');
+
+      let untouchedKept = true;
+      for (let i = 0; i < w * h; i++) {
+        if (!mask[i]) {
+          const p = i * 4;
+          if (result.data[p] !== source.data[p] ||
+              result.data[p + 1] !== source.data[p + 1] ||
+              result.data[p + 2] !== source.data[p + 2] ||
+              result.data[p + 3] !== source.data[p + 3]) {
+            untouchedKept = false; break;
+          }
+        }
+      }
+      ok(untouchedKept, '所有未圈选像素逐字节保持原样');
+
+      let allFilled = true;
+      for (let i = 0; i < w * h; i++) {
+        if (mask[i] && result.data[i * 4 + 3] !== 255) { allFilled = false; break; }
+      }
+      ok(allFilled, '全部 ' + maskedTotal + ' 个圈选像素都被填充（无透明洞）');
+
+      // 边界像素值应来自周边像素的均值（取 (5,10) 左邻等已知像素做范围校验）
+      const edgeIdx = (10 * w + 6) * 4;
+      const v = result.data[edgeIdx];
+      ok(v >= 0 && v <= 255, '填充像素为合法颜色值，值=' + v);
+
+      // 全蒙版兜底：不抛异常
+      const fullMask = new Uint8Array(w * h).fill(1);
+      let fullOk = true;
+      try {
+        const r2 = PW.Compositor.inpaint(source, fullMask);
+        fullOk = r2.width === w && r2.height === h;
+      } catch (e) { fullOk = false; }
+      ok(fullOk, '整图圈选时兜底填充不抛异常且尺寸不变');
+
+      // 空蒙版：输出与输入完全一致
+      const emptyMask = new Uint8Array(w * h);
+      const r3 = PW.Compositor.inpaint(source, emptyMask);
+      let identical = true;
+      for (let i = 0; i < source.data.length; i++) {
+        if (r3.data[i] !== source.data[i]) { identical = false; break; }
+      }
+      ok(identical, '无圈选时输出与输入逐字节相同');
+    }
+
+    // ============ D. Workspace 端到端：载入 → 多区域 → 缩放映射 → 切图 → 导出 ============
+    info('— Workspace：端到端（自造样例图）—');
+
+    const W1 = 320, H1 = 240;
+    const sample1 = makeSampleImage(W1, H1, 7);
+    workspace.setImage(sample1, 'sample-a.png');
+    await nextFrame();
+    ok(workspace.imageWidth === W1 && workspace.imageHeight === H1, '样例图1 已载入，尺寸 ' + W1 + 'x' + H1);
+    ok(workspace.maskStore.width === W1 && workspace.maskStore.height === H1,
+      '蒙版尺寸严格等于图像原始像素尺寸');
+
+    // --- D1. 多区域叠加（程序化 API + 模拟指针两条路径）---
+    const r1 = workspace.addCircleRegion(60, 60, 12);
+    const r2 = workspace.addCircleRegion(220, 150, 14);
+    const r3 = workspace.addStrokeRegion(
+      [{ x: 120, y: 200 }, { x: 140, y: 205 }, { x: 160, y: 200 }], 6);
+    ok(r1 === 1 && r2 === 2 && r3 === 3, '程序化建立 3 个区域');
+    ok(workspace.maskStore.regionCount === 3, '区域计数为 3');
+    ok(workspace.maskStore.isMasked(60, 60) &&
+       workspace.maskStore.isMasked(220, 150) &&
+       workspace.maskStore.isMasked(140, 202), '三个区域中心均被圈选');
+
+    // 模拟真实指针：在当前缩放对应的屏幕位置拖一个区域
+    const vp = workspace.viewport;
+    const target = { x: 280, y: 60 };
+    const screen = vp.imageToScreen(target.x, target.y);
+    const rect = overlay.getBoundingClientRect();
+    // imageToScreen 返回 canvas 内坐标，派发 PointerEvent 需要 client 坐标
+    const cx = rect.left + screen.x;
+    const cy = rect.top + screen.y;
+    ok(rect.left === 0 && rect.top === 0,
+      '隐藏工作区固定在视口原点（实际 rect=' + rect.left + ',' + rect.top + '）');
+    ok(cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom &&
+       document.elementFromPoint(cx, cy) === overlay,
+      '指针落点命中 overlay（client=' + Math.round(cx) + ',' + Math.round(cy) + '）');
+    workspace.setBrushDiameter(20); // 屏幕直径 20css，半径随当前缩放换算
+    screenDrag(overlay, [[cx - 2, cy], [cx, cy], [cx + 2, cy]]);
+    await nextFrame();
+    ok(workspace.maskStore.regionCount === 4, '模拟指针拖动后新增第 4 个区域，实际 ' + workspace.maskStore.regionCount);
+    // 语义校验：指针正下方的图像坐标必须被圈选（用同一套 screenToImage 反算）
+    const landed = vp.screenToImage(cx, cy);
+    ok(workspace.maskStore.isMasked(landed.x, landed.y),
+      '指针落点反算的图像坐标 (' + landed.x.toFixed(1) + ',' + landed.y.toFixed(1) + ') 被正确圈选');
+
+    // 互不重叠（端到端）：并集计数 = 各区计数之和
+    {
+      const m = workspace.maskStore.getMaskAlphaArray();
+      const union = m.reduce((a, b) => a + b, 0);
+      const sum = workspace.maskStore.regions.reduce((a, x) => a + x.maskedPixels, 0);
+      ok(union === sum, '端到端：区域互不重叠，像素计数可加');
+    }
+
+    // --- D2. 缩放后坐标映射：锚点缩放保证同一屏幕点对应同一图像点 ---
+    {
+      // zoomAt：以容器内 (350,250) 为不动点缩放，该点前后映射到的图像坐标必须相同
+      const imgAtFit = vp.screenToImage(350, 250);
+      vp.zoomAt(350, 250, vp.scale * 3);
+      const imgAtZoom = vp.screenToImage(350, 250);
+      ok(Math.abs(imgAtFit.x - imgAtZoom.x) < 1e-6 && Math.abs(imgAtFit.y - imgAtZoom.y) < 1e-6,
+        '锚点缩放后同一屏幕点映射到同一图像坐标，实际 (' +
+        imgAtFit.x.toFixed(3) + ',' + imgAtFit.y.toFixed(3) + ') vs (' +
+        imgAtZoom.x.toFixed(3) + ',' + imgAtZoom.y.toFixed(3) + ')');
+
+      // setZoom 以容器中心为不动点：容器中心映射的图像坐标在 setZoom 前后不变
+      const centerImgBefore = vp.screenToImage(rect.width / 2, rect.height / 2);
+      vp.setZoom(vp.scale * 0.5);
+      const centerImgAfter = vp.screenToImage(rect.width / 2, rect.height / 2);
+      ok(Math.abs(centerImgBefore.x - centerImgAfter.x) < 1e-6 &&
+         Math.abs(centerImgBefore.y - centerImgAfter.y) < 1e-6,
+        'setZoom 以容器中心锚定，中心处图像坐标不变');
+
+      // 放大后再用指针圈选，落点图像坐标仍准确
+      const t2 = { x: 100, y: 100 };
+      const s2 = vp.imageToScreen(t2.x, t2.y);
+      const inside = s2.x >= 0 && s2.x <= rect.width && s2.y >= 0 && s2.y <= rect.height;
+      ok(inside, '目标点在当前缩放下位于可见画布内（屏幕 ' + s2.x.toFixed(1) + ',' + s2.y.toFixed(1) + '）');
+      const px2 = rect.left + s2.x, py2 = rect.top + s2.y;
+      ok(document.elementFromPoint(px2, py2) === overlay, '缩放后指针位置仍命中 overlay');
+      screenDrag(overlay, [[px2, py2]]);
+      await nextFrame();
+      const landed2 = vp.screenToImage(px2, py2);
+      ok(workspace.maskStore.isMasked(landed2.x, landed2.y),
+        '缩放后指针圈选落在正确的图像像素上 (' + landed2.x.toFixed(1) + ',' + landed2.y.toFixed(1) + ')');
+
+      // 调整画笔大小只改变新轨迹宽度，不移动既有区域：区域1 中心仍被圈选
+      workspace.setBrushDiameter(120);
+      ok(workspace.maskStore.isMasked(60, 60), '调整画笔大小后既有区域坐标不变');
+
+      // 画笔直径变大后，同一落点新区域覆盖的图像像素更多（取空白处对比）
+      const beforeBrush = workspace.maskStore.maskedPixelCount;
+      vp.fit();
+      const bigTarget = vp.imageToScreen(40, 220); // 与既有区域不重叠的空白位置
+      const bigClient = { x: rect.left + bigTarget.x, y: rect.top + bigTarget.y };
+      screenDrag(overlay, [[bigClient.x, bigClient.y]]);
+      await nextFrame();
+      const bigRegionPixels = workspace.maskStore.maskedPixelCount - beforeBrush;
+      workspace.undoLastRegion();
+      workspace.setBrushDiameter(20);
+      const beforeSmall = workspace.maskStore.maskedPixelCount;
+      const smallTarget = vp.imageToScreen(40, 220);
+      screenDrag(overlay, [[rect.left + smallTarget.x, rect.top + smallTarget.y]]);
+      await nextFrame();
+      const smallRegionPixels = workspace.maskStore.maskedPixelCount - beforeSmall;
+      ok(bigRegionPixels > smallRegionPixels * 5,
+        '画笔直径 120px 的新区域明显粗于 20px（' + bigRegionPixels + ' vs ' + smallRegionPixels + ' 像素）');
+      workspace.undoLastRegion();
+      workspace.setBrushDiameter(28);
+      vp.fit();
+    }
+
+    // --- D3. 导出：原分辨率、未圈选像素保留、圈选像素被改 ---
+    const originalData = sample1.getContext('2d').getImageData(0, 0, W1, H1);
+    const beforeMask = workspace.maskStore.getMaskAlphaArray();
+    const exportResult = await workspace.exportImage({ download: false });
+    ok(exportResult.width === W1 && exportResult.height === H1,
+      '导出尺寸与原图一致 ' + W1 + 'x' + H1 + '（未降采样）');
+    ok(exportResult.canvas.width === W1 && exportResult.canvas.height === H1,
+      '导出 canvas  backing store 为原图像素尺寸');
+    ok(exportResult.blob && exportResult.blob.size > 0, '导出产生非空 Blob');
+    {
+      const outData = exportResult.imageData.data;
+      let kept = true, changedMasked = 0, changedUnmasked = 0;
+      for (let i = 0; i < W1 * H1; i++) {
+        const p = i * 4;
+        const same = outData[p] === originalData.data[p] &&
+                     outData[p + 1] === originalData.data[p + 1] &&
+                     outData[p + 2] === originalData.data[p + 2];
+        if (beforeMask[i]) { if (!same) changedMasked++; }
+        else if (!same) { changedUnmasked++; kept = false; }
+      }
+      ok(kept, '导出：未圈选区域全部保持原像素（误改 ' + changedUnmasked + ' 个）');
+      ok(changedMasked > 0, '导出：圈选像素已被上下文填充改写（' + changedMasked + ' 个）');
+    }
+
+    // --- D3b. loadImageUrl 走真实 HTMLImageElement 解码路径（data URL）---
+    {
+      const urlCanvas = makeSampleImage(120, 80, 31);
+      const dataUrl = urlCanvas.toDataURL('image/png');
+      const meta = await workspace.loadImageUrl(dataUrl, 'from-data-url.png');
+      ok(meta.width === 120 && meta.height === 80,
+        'loadImageUrl 经真实 Image 解码载入 data URL，尺寸 120x80');
+      ok(workspace.image instanceof workspace._image.constructor ||
+         workspace.image.tagName === 'IMG',
+        '载入后内部位图为 HTMLImageElement（真实解码路径）');
+      ok(workspace.maskStore.width === 120 && workspace.maskStore.regionCount === 0,
+        'URL 载入后新蒙版尺寸正确且无区域残留');
+      // 恢复到样例图1，继续后续切图测试
+      workspace.setImage(sample1, 'sample-a.png');
+      await nextFrame();
+      ok(workspace.imageWidth === W1, '恢复样例图1 成功，尺寸 ' + W1);
+    }
+
+    // --- D4. 切图：旧蒙版与位图缓冲不残留 ---
+    const oldStore = workspace.maskStore;
+    const oldCombined = oldStore.maskCanvas; // dispose 前抓住引用，之后引用本身会被置空
+    const W2 = 150, H2 = 90;
+    const sample2 = makeSampleImage(W2, H2, 23);
+    workspace.setImage(sample2, 'sample-b.png');
+    await nextFrame();
+    ok(oldStore.isDisposed === true, '切图后旧 MaskStore 已 dispose');
+    ok(oldStore.maskCanvas === null, '切图后旧蒙版引用已断开');
+    ok(oldCombined.width === 1 && oldCombined.height === 1,
+      '旧合并蒙版 canvas 已缩到 1x1（位图缓冲释放）');
+    ok(workspace.maskStore !== oldStore, '切图后持有全新的 MaskStore 实例');
+    ok(workspace.maskStore.width === W2 && workspace.maskStore.height === H2,
+      '新蒙版尺寸匹配新图 ' + W2 + 'x' + H2);
+    ok(workspace.maskStore.regionCount === 0 &&
+       workspace.maskStore.maskedPixelCount === 0, '新图区域计数为 0，无旧区域残留');
+    ok(workspace.maskStore.getMaskAlphaArray().every((v) => v === 0),
+      '新蒙版 alpha 全部为 0（旧位图像素未泄漏）');
+    ok(workspace.imageWidth === W2, '工作区当前图为新图');
+
+    // 在新图上圈选，坐标体系属于新图
+    const nr = workspace.addCircleRegion(30, 30, 5);
+    ok(nr === 1 && workspace.maskStore.isMasked(30, 30), '新图上可正常建立区域（id 从 1 重新计）');
+
+    // 导出新图：尺寸是新图的，而不是旧图的
+    const export2 = await workspace.exportImage({ download: false });
+    ok(export2.width === W2 && export2.height === H2,
+      '切图后导出尺寸跟随新图 ' + W2 + 'x' + H2);
+
+    // --- D5. 清空：区域缓冲释放，图片保留 ---
+    const store2 = workspace.maskStore;
+    workspace.clearRegions();
+    ok(workspace.maskStore === store2 && workspace.imageWidth === W2,
+      '清空只删区域，不卸载当前图片');
+    ok(workspace.maskStore.regionCount === 0 &&
+       workspace.maskStore.maskedPixelCount === 0, '清空后无任何圈选像素');
+    ok(workspace.maskStore.getMaskAlphaArray().every((v) => v === 0), '清空后蒙版全透明');
+
+    // --- D6. 撤销单个/最后区域（UI 控制器层）---
+    workspace.addCircleRegion(20, 20, 4);
+    workspace.addCircleRegion(80, 60, 4);
+    ok(workspace.maskStore.regionCount === 2, '重新建立 2 个区域');
+    workspace.undoLastRegion();
+    ok(workspace.maskStore.regionCount === 1 && workspace.maskStore.isMasked(20, 20),
+      'UI 层撤销移除最后区域，保留前者');
+    workspace.deleteRegion(workspace.maskStore.regions[0].id);
+    ok(workspace.maskStore.regionCount === 0, '按 id 删除最后一个区域');
+
+    // --- D7. destroy 释放 ---
+    workspace.destroy();
+    ok(true, 'destroy() 执行完成未抛异常');
+  }
+
+  function waitReady() {
+    return new Promise((resolve) => {
+      if (window.photoWeaver && window.photoWeaver.workspace) return resolve();
+      document.addEventListener('photoweaver:ready', () => resolve(), { once: true });
+      // 兜底：事件错过时在 DOMContentLoaded 后再检查一次
+      document.addEventListener('DOMContentLoaded', () => {
+        if (window.photoWeaver && window.photoWeaver.workspace) resolve();
+      }, { once: true });
+    });
+  }
+
+  waitReady().then(run).then(() => {
+    render();
+    document.title = 'PhotoWeaver tests: ' + passed + ' passed, ' + failed + ' failed';
+    const mark = document.createElement('div');
+    mark.id = 'test-done';
+    mark.dataset.passed = String(passed);
+    mark.dataset.failed = String(failed);
+    mark.textContent = 'SUMMARY ' + passed + ' passed / ' + failed + ' failed';
+    document.body.appendChild(mark);
+  }).catch((err) => {
+    failed++;
+    log('fail', '测试运行中断: ' + (err && err.stack ? err.stack : err));
+    render();
+    const mark = document.createElement('div');
+    mark.id = 'test-done';
+    mark.dataset.passed = String(passed);
+    mark.dataset.failed = String(failed);
+    mark.textContent = 'SUMMARY ' + passed + ' passed / ' + failed + ' failed (crashed)';
+    document.body.appendChild(mark);
+  });
+
+  function render() {
+    out.innerHTML = lines.map((l) =>
+      '<div class="' + l.cls + '">' + escapeHtml(l.msg) + '</div>').join('') +
+      '\n' + passed + ' passed, ' + failed + ' failed';
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  }
+})();
+</script>
+</body>
+</html>

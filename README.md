@@ -2,6 +2,65 @@
 
 # PhotoWeaver 🎨
 
+## 本地单页图像擦除工作区（可直接打开）
+
+仓库根目录的 `index.html` 是一个**纯前端、零依赖、可双击直接打开**的图像擦除工作区（无需构建、无需联网、图片不出本机）。打开后即可：
+
+1. 点击「载入图片」或把图片拖进窗口；
+2. 用画笔在画布上圈出**多个互不重叠**的擦除区域（重叠像素会自动归入先画的区域）；
+3. 滚轮以指针为锚点缩放、按住空格或右键拖动平移，随时调整画笔大小；
+4. 在侧栏逐个删除区域、撤销上一区域或整体清空；
+5. 点「导出处理后的图片」，按**图像原始像素尺寸**合成 PNG 下载——未圈选像素逐字节保留，圈选像素用周边像素做上下文填充，全程不降采样。
+
+### 模块划分（可独立验证）
+
+| 文件 | 模块 | 单一职责 |
+| --- | --- | --- |
+| `js/mask-store.js` | `PhotoWeaver.MaskStore` | 区域蒙版：多区域存储、互不重叠保证、逐区域/整体撤销、`dispose` 释放位图缓冲。蒙版尺寸始终等于图像原始像素尺寸，与显示缩放完全解耦 |
+| `js/viewport.js` | `PhotoWeaver.Viewport` | 画布缩放/平移与 DPR 适配：`screenToImage` / `imageToScreen` 仿射映射、锚点缩放、`resize` 中心锚定，只做坐标数学 |
+| `js/compositor.js` | `PhotoWeaver.Compositor` | 原分辨率导出合成：`inpaint` 以蒙版边界为种子做广度优先扩散，用 8 邻域已知像素均值填充圈选区，输出与输入同宽同高 |
+| `js/workspace.js` | `PhotoWeaver.Workspace` | UI 控制器：把上面三个模块接到指针事件、画笔、切图清理与导出下载 |
+| `js/app.js` | 引导 | 创建工作区并暴露脚本入口 |
+
+关键不变量：所有画笔轨迹都先经 `Viewport.screenToImage` 换算到**图像像素坐标**再写入 `MaskStore`，因此调整画笔大小、缩放画布或窗口尺寸变化都不会让已圈区域错位；切换图片/清空/销毁时，旧 `Image`、每个区域的离屏 canvas 与合并蒙版都会显式缩到 `1×1` 并断开引用，不残留上一张图的缓冲。
+
+### 脚本调用入口
+
+页面就绪后（监听 `photoweaver:ready` 事件）可通过全局 `window.photoWeaver` 自动化驱动：
+
+```js
+window.photoWeaver.workspace;                 // Workspace 实例
+await photoWeaver.loadImageFile(file);        // 或 loadImageUrl(url, name)
+photoWeaver.addCircleRegion(x, y, radius);    // 图像像素坐标，追加圆形区域
+photoWeaver.addStrokeRegion(points, radius);  // 图像像素坐标，追加笔画区域
+photoWeaver.undoLastRegion();                 // 撤销最后一个区域
+photoWeaver.deleteRegion(id);                 // 删除指定区域
+photoWeaver.clearRegions();                   // 清空全部
+const r = await photoWeaver.exportImage({ download: false });
+r.width; r.height; r.blob; r.imageData;       // 原分辨率合成结果
+photoWeaver.setBrushDiameter(cssPixels);      // 画笔直径（CSS 像素）
+photoWeaver.setZoom(z); photoWeaver.fit();    // 缩放控制
+photoWeaver.screenToImage(clientX, clientY);  // 坐标映射
+// 三个模块也可独立实例化：photoWeaver.MaskStore / .Viewport / .Compositor
+```
+
+### 自动化测试（无需 Node/Python）
+
+测试页用 canvas 自造确定性样例图片，在 headless Chrome/Edge 中运行，覆盖：多区域叠加与互不重叠、缩放后坐标映射、切图后旧蒙版不残留、导出尺寸与原图一致且未圈选像素不变。
+
+```bash
+bash tests/run-headless.sh        # 自动探测本机 Chrome/Edge，或用 CHROME_BIN 指定
+```
+
+- `tests/harness.html`：MaskStore / Viewport / Compositor 单元测试 + Workspace 端到端（含合成指针事件）
+- `tests/smoke.html`：在 iframe 中加载真实 `index.html`，驱动真实按钮与脚本入口做全流程冒烟
+
+---
+
+*以下为产品介绍与路线图原文。*
+
+---
+
 Where pixels become storytellers. PhotoWeaver is not just another image editor—it's an intelligent composition engine designed to seamlessly remove, replace, and reconstruct visual elements within photographs while preserving the soul of the original image. Whether you're erasing a photobomber from a wedding shot, removing utility wires from a landscape, or clearing blemishes from a portrait, PhotoWeaver employs context-aware generative inpainting that understands lighting, texture, perspective, and depth to deliver results indistinguishable from reality.
 
 ---
