@@ -38,6 +38,12 @@ python tools/capture.py https://example.com/
 PEAK_API_KEY=pk_your_key python tools/capture.py https://example.com/ --solve
 ```
 
+`tools/probe/` — a runnable, dependency-free browser probe for the canvas/WebGL/audio
+fingerprint surfaces documented in `docs/fingerprinting/`. Open `tools/probe/index.html`
+directly in a browser (or `node tools/probe/verify-probe.mjs` for a 34-check CDP self-test);
+see [`tools/probe/README.md`](tools/probe/README.md) for verification steps and a captured
+JSON summary. It is a local measurement sample — no token is requested or forged.
+
 ## Scope
 
 **Is:** a sourced map of the fingerprinting surface (which signals, collected where) and capture tooling. **Isn't:** a byte-level deobfuscation of the versioned bundle, the challenge-platform payload schema, or token construction — and not a token-forgery method, since tokens are single-use and validated server-side via siteverify.

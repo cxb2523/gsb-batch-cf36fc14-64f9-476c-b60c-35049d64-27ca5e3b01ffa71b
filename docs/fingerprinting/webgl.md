@@ -1,5 +1,7 @@
 # WebGL Fingerprinting Surface (Cloudflare Turnstile)
 
+> **Runnable sample:** [`tools/probe/index.html`](../../tools/probe/index.html) reads the `WEBGL_debug_renderer_info` strings, the shader precision matrix, and the sorted extension list (recording “unavailable” when the extension is missing) and renders a fixed WebGL scene with pixel readback; see [`tools/probe/README.md`](../../tools/probe/README.md).
+
 Scope: analysis of the WebGL fingerprinting *surface* Turnstile can probe — GPU
 identity strings, shader precision, and the software-renderer tell that outs headless
 setups. This is not token forgery; tokens are single-use and server-validated.

@@ -1,0 +1,513 @@
+{
+  "schema": "turnstile-fingerprint-probe/1",
+  "probe": {
+    "name": "turnstile-fingerprint-surface-probe",
+    "purpose": "Reproducible local sample of the documented canvas/WebGL/audio collection surfaces. Measurement only; no token is requested, forged, or bypassed.",
+    "docs": [
+      "docs/fingerprinting/canvas.md",
+      "docs/fingerprinting/webgl.md",
+      "docs/fingerprinting/audio.md"
+    ]
+  },
+  "collectedAt": "2026-12-05T18:22:28.652Z",
+  "page": {
+    "href": "file:///D:/workspace/rerun-20261205/69818/A/attempt-1/repo/tools/probe/index.html",
+    "protocol": "file:",
+    "isSecureContext": true
+  },
+  "environment": {
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "platform": "Win32",
+    "vendor": "Google Inc.",
+    "language": "zh-CN",
+    "languages": [
+      "zh-CN",
+      "zh"
+    ],
+    "hardwareConcurrency": 20,
+    "deviceMemory": 32,
+    "maxTouchPoints": 10,
+    "cookieEnabled": true,
+    "online": true,
+    "screen": {
+      "width": 800,
+      "height": 600,
+      "colorDepth": 24
+    },
+    "devicePixelRatio": 1
+  },
+  "run": {
+    "runId": 1,
+    "trigger": "auto",
+    "preferredReadback": "both",
+    "generation": 1
+  },
+  "timingsMs": {
+    "total": 780.5,
+    "canvas2d": 264.6,
+    "webgl": 17.9,
+    "audio": 57.8,
+    "canvasTaint": 438.8
+  },
+  "canvas2d": {
+    "vector": "2d-canvas-fixed-scene",
+    "status": "ok",
+    "preferredReadback": "both",
+    "scene": {
+      "id": "turnstile-probe-fixed-scene-v1",
+      "width": 560,
+      "height": 220,
+      "fontMain": "20px \"Arial\", \"Helvetica Neue\", Helvetica, sans-serif",
+      "fontSmall": "12px \"Arial\", \"Helvetica Neue\", Helvetica, sans-serif",
+      "fontRotated": "bold 16px \"Microsoft YaHei\", \"PingFang SC\", \"Noto Sans CJK SC\", \"Arial\", sans-serif",
+      "mainText": "Cwm fjordbank glyphs vext quiz 😃",
+      "rotatedText": "旋转文本 · ROTATED -18°",
+      "angleDeg": -18,
+      "rectCount": 7,
+      "arcCount": 4,
+      "specHash": "5fc48493f5fcfc4c"
+    },
+    "readbackPolicy": "render SCENE once on this canvas; read getImageData (RGBA raw) and toDataURL (PNG) from the same pixels",
+    "availability": {
+      "sceneRendered": true,
+      "getImageData": true,
+      "toDataURL": true
+    },
+    "warmup": {
+      "policy": "repeat the fixed-scene render+getImageData until consecutive hashes agree; stabilizes first-frame rasterizer warm-up before the measured readback",
+      "cycles": 5,
+      "converged": true,
+      "trace": [
+        {
+          "cycle": 0,
+          "fnv1a64": "635f5982bce17daa"
+        },
+        {
+          "cycle": 1,
+          "fnv1a64": "635f5982bce17daa"
+        },
+        {
+          "cycle": 2,
+          "fnv1a64": "bc5bbccd046d83ab"
+        },
+        {
+          "cycle": 3,
+          "fnv1a64": "bc5bbccd046d83ab"
+        },
+        {
+          "cycle": 4,
+          "fnv1a64": "bc5bbccd046d83ab"
+        }
+      ]
+    },
+    "rgba": {
+      "readback": "getImageData",
+      "source": "CanvasRenderingContext2D.getImageData() -> Uint8ClampedArray RGBA (raw pixels, no PNG encoding)",
+      "status": "ok",
+      "width": 560,
+      "height": 220,
+      "pixelCount": 123200,
+      "byteLength": 492800,
+      "fnv1a64": "bc5bbccd046d83ab",
+      "crc32": "12582f84",
+      "channelSum": {
+        "r": 29154295,
+        "g": 28859554,
+        "b": 28863091,
+        "a": 31416000
+      },
+      "meanLuma": 234.7603,
+      "sha256": "75ec480ae7424659c93e0dfcf6e19d68a5910064c17df29e7749f69adc6e6b23"
+    },
+    "timingGetImageDataMs": 3.7,
+    "png": {
+      "readback": "toDataURL",
+      "source": "HTMLCanvasElement.toDataURL('image/png') -> data:image/png;base64,... (encoded bytes)",
+      "status": "ok",
+      "mimeType": "image/png",
+      "dataUrlPrefix": "data:image/png;base64,iVBORw0KGgoA",
+      "dataUrlLength": 41338,
+      "pngByteLength": 30985,
+      "fnv1a64DataUrl": "21bc0d7f3f330f74",
+      "fnv1a64PngBytes": "ce9b0771f7fbd6d7",
+      "crc32PngBytes": "60456e64",
+      "pngChunkCount": 11,
+      "pngChunks": [
+        {
+          "type": "IHDR",
+          "length": 13,
+          "crc32": "6ee89bbf",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 4096,
+          "crc32": "1985dab8",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 4096,
+          "crc32": "4ecac206",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 4096,
+          "crc32": "77029710",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 4096,
+          "crc32": "c8f169cc",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 4096,
+          "crc32": "94e1b283",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 4096,
+          "crc32": "0ef0e004",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 4096,
+          "crc32": "d440f13b",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 2154,
+          "crc32": "2e958fa4",
+          "crcValid": true
+        },
+        {
+          "type": "IDAT",
+          "length": 6,
+          "crc32": "07ca1efa",
+          "crcValid": true
+        },
+        {
+          "type": "IEND",
+          "length": 0,
+          "crc32": "ae426082",
+          "crcValid": true
+        }
+      ],
+      "idatCrc32": "07ca1efa",
+      "sha256DataUrl": "eea42b135c1bd807c1cf949e786d02794a6c6d20fddf5ea03e0bac4016b7a75e",
+      "sha256PngBytes": "9f083fb1afda285adf06de2453e634113537d321059f22df6d315f6dad907480"
+    },
+    "timingToDataUrlMs": 2.7,
+    "durationMs": 264.3,
+    "note": "RGBA raw bytes and PNG encoded bytes differ by design and carry separate source labels; both summarize the same SCENE render."
+  },
+  "webgl": {
+    "vector": "webgl-identity-precision-extensions-and-fixed-scene",
+    "status": "ok",
+    "availability": {
+      "webglContext": true,
+      "debugRendererInfo": true,
+      "shaderPrecision": true,
+      "extensions": true,
+      "fixedSceneReadback": true
+    },
+    "api": "webgl2",
+    "pixel": {
+      "readback": "gl.readPixels(RGBA/UNSIGNED_BYTE)",
+      "width": 320,
+      "height": 180,
+      "fnv1a64": "834b451cd1359694",
+      "crc32": "1e22c45e",
+      "sha256": "ea5671e5e08f5ec2564d1cf362a63c9771b88e5b894298e283875e8c7fc4ed59",
+      "byteSum": 25346781
+    },
+    "parameters": {
+      "VERSION": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "SHADING_LANGUAGE_VERSION": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+      "VENDOR": "WebKit",
+      "RENDERER": "WebKit WebGL",
+      "MAX_TEXTURE_SIZE": 8192,
+      "MAX_CUBE_MAP_TEXTURE_SIZE": 16384,
+      "MAX_RENDERBUFFER_SIZE": 8192,
+      "MAX_VIEWPORT_DIMS": [
+        8192,
+        8192
+      ],
+      "MAX_VERTEX_ATTRIBS": 16,
+      "MAX_VERTEX_UNIFORM_VECTORS": 4096,
+      "MAX_VERTEX_TEXTURE_IMAGE_UNITS": 32,
+      "MAX_TEXTURE_IMAGE_UNITS": 32,
+      "MAX_FRAGMENT_UNIFORM_VECTORS": 4096,
+      "MAX_VARYING_VECTORS": 31,
+      "ALIASED_LINE_WIDTH_RANGE": [
+        1,
+        1
+      ],
+      "ALIASED_POINT_SIZE_RANGE": [
+        1,
+        1023
+      ]
+    },
+    "debugRendererInfo": {
+      "available": true,
+      "extension": "WEBGL_debug_renderer_info",
+      "unmaskedVendor": "Google Inc. (Google)",
+      "unmaskedRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+    },
+    "softwareRendererTell": true,
+    "shaderPrecision": {
+      "vertex": {
+        "lowFloat": {
+          "rangeMin": 15,
+          "rangeMax": 15,
+          "precision": 10
+        },
+        "mediumFloat": {
+          "rangeMin": 15,
+          "rangeMax": 15,
+          "precision": 10
+        },
+        "highFloat": {
+          "rangeMin": 127,
+          "rangeMax": 127,
+          "precision": 23
+        },
+        "lowInt": {
+          "rangeMin": 15,
+          "rangeMax": 14,
+          "precision": 0
+        },
+        "mediumInt": {
+          "rangeMin": 15,
+          "rangeMax": 14,
+          "precision": 0
+        },
+        "highInt": {
+          "rangeMin": 31,
+          "rangeMax": 30,
+          "precision": 0
+        }
+      },
+      "fragment": {
+        "lowFloat": {
+          "rangeMin": 15,
+          "rangeMax": 15,
+          "precision": 10
+        },
+        "mediumFloat": {
+          "rangeMin": 15,
+          "rangeMax": 15,
+          "precision": 10
+        },
+        "highFloat": {
+          "rangeMin": 127,
+          "rangeMax": 127,
+          "precision": 23
+        },
+        "lowInt": {
+          "rangeMin": 15,
+          "rangeMax": 14,
+          "precision": 0
+        },
+        "mediumInt": {
+          "rangeMin": 15,
+          "rangeMax": 14,
+          "precision": 0
+        },
+        "highInt": {
+          "rangeMin": 31,
+          "rangeMax": 30,
+          "precision": 0
+        }
+      }
+    },
+    "extensions": {
+      "available": true,
+      "count": 31,
+      "list": [
+        "EXT_clip_control",
+        "EXT_color_buffer_float",
+        "EXT_color_buffer_half_float",
+        "EXT_conservative_depth",
+        "EXT_depth_clamp",
+        "EXT_disjoint_timer_query_webgl2",
+        "EXT_float_blend",
+        "EXT_polygon_offset_clamp",
+        "EXT_texture_compression_bptc",
+        "EXT_texture_compression_rgtc",
+        "EXT_texture_filter_anisotropic",
+        "EXT_texture_mirror_clamp_to_edge",
+        "NV_shader_noperspective_interpolation",
+        "OES_draw_buffers_indexed",
+        "OES_sample_variables",
+        "OES_shader_multisample_interpolation",
+        "OES_texture_float_linear",
+        "OVR_multiview2",
+        "WEBGL_clip_cull_distance",
+        "WEBGL_compressed_texture_astc",
+        "WEBGL_compressed_texture_etc",
+        "WEBGL_compressed_texture_etc1",
+        "WEBGL_compressed_texture_s3tc",
+        "WEBGL_compressed_texture_s3tc_srgb",
+        "WEBGL_debug_renderer_info",
+        "WEBGL_debug_shaders",
+        "WEBGL_lose_context",
+        "WEBGL_multi_draw",
+        "WEBGL_polygon_mode",
+        "WEBGL_shader_pixel_local_storage",
+        "WEBGL_stencil_texturing"
+      ],
+      "debugRendererInfoPresent": true
+    },
+    "getParameterNativeCode": true,
+    "canonicalFingerprint": "96e5292a04dbd28f",
+    "durationMs": 17.8
+  },
+  "audio": {
+    "vector": "offline-audio-triangle-1khz-through-dynamics-compressor",
+    "status": "ok",
+    "config": {
+      "numberOfChannels": 1,
+      "length": 44100,
+      "sampleRate": 44100,
+      "waveform": "triangle",
+      "frequencyHz": 1000,
+      "compressor": {
+        "threshold": -50,
+        "knee": 40,
+        "ratio": 12,
+        "attack": 0,
+        "release": 0.2
+      }
+    },
+    "availability": {
+      "offlineAudioContext": true,
+      "dynamicsCompressor": true,
+      "render": true
+    },
+    "renderMs": 53.3,
+    "samples": {
+      "channelIndex": 0,
+      "count": 44100,
+      "bufferSampleRate": 44100,
+      "channelSum": -0.09153576231835814,
+      "absSum": 8868.021390893164,
+      "rms": 0.23292521798420873,
+      "min": -0.39917492866516113,
+      "max": 0.3990993797779083,
+      "slice_4500_5000_sum": 3.9023369401638774,
+      "fnv1a64Bytes": "608af4bcadab4fc6",
+      "crc32Bytes": "1621389b",
+      "sha256Bytes": "7cf2c6e30a2853e541f3469907b3ca098819ebb214fb57f8ca613a300898d685"
+    },
+    "compressorReadback": {
+      "threshold": -50,
+      "knee": 40,
+      "ratio": 12,
+      "attack": 0,
+      "release": 0.20000000298023224
+    },
+    "durationMs": 57.7
+  },
+  "canvasTaint": {
+    "vector": "cross-origin-image-taint-and-SecurityError-handling",
+    "status": "failed",
+    "caught": true,
+    "securityErrorObserved": true,
+    "durationMs": 438.7,
+    "explanation": "A no-CORS cross-origin image taints the canvas; getImageData/toDataURL then reject with SecurityError. Each case is wrapped in try/catch: the failure is recorded as status=failed with handled=true and never becomes an unhandled exception.",
+    "cases": [
+      {
+        "id": "local-relative-asset",
+        "url": "assets/taint-sample.png",
+        "crossOrigin": null,
+        "status": "failed",
+        "image": {
+          "loaded": true,
+          "reason": null,
+          "naturalWidth": 32,
+          "naturalHeight": 32
+        },
+        "draw": {
+          "ok": true
+        },
+        "readback": {
+          "method": "getImageData",
+          "ok": false,
+          "error": {
+            "name": "SecurityError",
+            "message": "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data."
+          }
+        },
+        "pngReadback": {
+          "method": "toDataURL",
+          "ok": false,
+          "error": {
+            "name": "SecurityError",
+            "message": "Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported."
+          }
+        },
+        "securityErrorObserved": true,
+        "failureClass": "canvas_tainted_SecurityError",
+        "handled": true,
+        "durationMs": 3.4
+      },
+      {
+        "id": "remote-cross-origin-no-cors",
+        "url": "https://www.gstatic.com/webp/gallery/1.jpg",
+        "crossOrigin": null,
+        "status": "failed",
+        "image": {
+          "loaded": true,
+          "reason": null,
+          "naturalWidth": 550,
+          "naturalHeight": 368
+        },
+        "draw": {
+          "ok": true
+        },
+        "readback": {
+          "method": "getImageData",
+          "ok": false,
+          "error": {
+            "name": "SecurityError",
+            "message": "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data."
+          }
+        },
+        "pngReadback": {
+          "method": "toDataURL",
+          "ok": false,
+          "error": {
+            "name": "SecurityError",
+            "message": "Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported."
+          }
+        },
+        "securityErrorObserved": true,
+        "failureClass": "canvas_tainted_SecurityError",
+        "handled": true,
+        "durationMs": 435.3
+      }
+    ]
+  },
+  "fingerprint": {
+    "sceneSpecHash": "5fc48493f5fcfc4c",
+    "canvasRgbaFnv1a64": "bc5bbccd046d83ab",
+    "canvasRgbaSha256": "75ec480ae7424659c93e0dfcf6e19d68a5910064c17df29e7749f69adc6e6b23",
+    "canvasPngDataUrlFnv1a64": "21bc0d7f3f330f74",
+    "canvasPngBytesFnv1a64": "ce9b0771f7fbd6d7",
+    "webglCanonicalFnv1a64": "96e5292a04dbd28f",
+    "webglPixelFnv1a64": "834b451cd1359694",
+    "webglUnmaskedRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "audioPcmFnv1a64": "608af4bcadab4fc6",
+    "audioChannelSum": -0.09153576231835814
+  },
+  "runtimeErrors": [],
+  "status": "ok"
+}

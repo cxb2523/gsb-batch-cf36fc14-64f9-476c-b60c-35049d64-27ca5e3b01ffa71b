@@ -1,5 +1,7 @@
 # Turnstile Fingerprinting Surface: `audio`
 
+> **Runnable sample:** [`tools/probe/index.html`](../../tools/probe/index.html) renders the documented 1-channel 44.1 kHz triangle-1 kHz → DynamicsCompressor graph in `OfflineAudioContext`, sums the channel samples, and guards the async result with a run generation token; see [`tools/probe/README.md`](../../tools/probe/README.md).
+
 Analysis of the Web Audio fingerprinting vector in Cloudflare Turnstile's runtime
 challenge payload. This documents the *surface* — what the collector reads and why
 it varies across machines — not token forgery (Turnstile tokens are single-use and

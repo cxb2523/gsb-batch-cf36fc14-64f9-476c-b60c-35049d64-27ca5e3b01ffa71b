@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turnstile 指纹文档 · 可运行采集探针</title>
+<link rel="stylesheet" href="probe.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="page">
+    <span class="scope-badge">本地复现样例 · 不采集令牌 · 不绕过任何校验</span>
+    <h1>Turnstile 指纹面采集探针（Canvas / WebGL / Audio）</h1>
+    <p>
+      本页把 <code>docs/fingerprinting/canvas.md</code>、<code>webgl.md</code>、<code>audio.md</code>
+      中描述的采集面实现为一个可离线打开的固定场景探针：同一份场景定义渲染 2D 画布与 WebGL 场景并读回像素，
+      用 <code>OfflineAudioContext</code> 渲染 1kHz 三角波经压缩器后的采样，最后输出带可用性标记与耗时的 JSON 摘要。
+      所有数据只留在本页，不会发送到任何服务器。
+    </p>
+  </header>
+
+  <section class="bar" aria-label="采集控制">
+    <div class="group">
+      <button id="btn-run" type="button">▶ 立即采集</button>
+      <button id="btn-repeat" class="secondary" type="button">连续采集 3 次比对一致性</button>
+    </div>
+    <div class="group">
+      <label class="field" for="readback">读回路径（切换不改变场景）</label>
+      <span class="radios" id="readback">
+        <label><input type="radio" name="readback" value="both" checked>两者（RGBA 首选）</label>
+        <label><input type="radio" name="readback" value="rgba">getImageData RGBA</label>
+        <label><input type="radio" name="readback" value="png">toDataURL PNG</label>
+      </span>
+    </div>
+    <div class="group">
+      <label class="field"><input type="checkbox" id="taint-remote-on" checked>联网污染用例</label>
+      <input type="text" id="taint-remote-url"
+             value="https://www.gstatic.com/webp/gallery/1.jpg"
+             aria-label="跨域图片 URL（无 CORS 模式加载，用于污染测试）">
+    </div>
+    <div class="status-line" id="status-line">初始化中…</div>
+  </section>
+
+  <main class="grid">
+    <section class="card" aria-labelledby="h-canvas">
+      <h2 id="h-canvas">① 2D Canvas 固定场景
+        <span class="badge running" id="badge-canvas">采集中</span>
+      </h2>
+      <p class="sub">固定 560×220 后备像素；固定字体栈、文档 Pangram 文本、叠加文本、矩形、弧线与旋转文本。
+        页面所见即所读：两条读回路径都取自同一次 <code>drawScene2D(SCENE)</code> 后的同一画布。</p>
+      <canvas id="canvas2d" class="scene" width="560" height="220" aria-label="固定 2D 画布场景"></canvas>
+      <dl class="kv" id="kv-canvas"></dl>
+    </section>
+
+    <section class="card" aria-labelledby="h-webgl">
+      <h2 id="h-webgl">② WebGL 场景与参数
+        <span class="badge running" id="badge-webgl">采集中</span>
+      </h2>
+      <p class="sub">渲染固定三角形场景并 <code>readPixels</code> 摘要；读取
+        <code>WEBGL_debug_renderer_info</code> 厂商/渲染器、六组着色器精度矩阵与排序扩展列表。
+        扩展缺失（隐私模式等）记录“不可用”并继续。</p>
+      <canvas id="canvasWebgl" class="scene" width="320" height="180" aria-label="固定 WebGL 场景"></canvas>
+      <dl class="kv" id="kv-webgl"></dl>
+    </section>
+
+    <section class="card" aria-labelledby="h-audio">
+      <h2 id="h-audio">③ OfflineAudioContext 音频向量
+        <span class="badge running" id="badge-audio">采集中</span>
+      </h2>
+      <p class="sub">1 声道 · 44100 Hz · 1 秒；三角波 1000 Hz → DynamicsCompressor
+        (threshold −50 / knee 40 / ratio 12 / attack 0 / release 0.2) → destination；
+        对通道 Float32 采样求和并做字节摘要。渲染异步，重复触发或页面卸载会使旧结果失效。</p>
+      <dl class="kv" id="kv-audio"></dl>
+    </section>
+
+    <section class="card" aria-labelledby="h-taint">
+      <h2 id="h-taint">④ 跨域图片污染 / SecurityError 处理
+        <span class="badge running" id="badge-taint">采集中</span>
+      </h2>
+      <p class="sub">分别绘制本地相对图片（<code>assets/taint-sample.png</code>，file:// 下在 Chromium 中会污染画布）
+        与远程跨域图片（无 CORS 模式）。读回一旦抛 <code>SecurityError</code> 即捕获并把该用例标记为
+        <code>failed / caught</code>，绝不让异常逃逸成未处理错误。</p>
+      <ul class="cases" id="taint-cases"></ul>
+    </section>
+  </main>
+
+  <section class="panel" aria-labelledby="h-consistency">
+    <h2 id="h-consistency">重复采集一致性（同环境稳定性）</h2>
+    <p class="sub" style="margin:0 0 10px;color:var(--muted);font-size:12.5px">
+      对同一固定场景连续采集 3 次，比较不随时间变化的稳定指纹（哈希、GPU 字符串、精度矩阵、扩展列表、音频求和）。
+      耗时与时间戳允许不同；不同读回路径（RGBA 原始像素 vs PNG 编码字节）允许字节不同，JSON 中以 <code>readback/source</code> 标注来源。
+    </p>
+    <div id="consistency-body"><p class="sub">点击上方“连续采集 3 次比对一致性”运行。</p></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-json">
+    <h2 id="h-json">JSON 摘要输出</h2>
+    <div class="json-toolbar">
+      <button id="btn-copy" class="secondary" type="button">复制 JSON</button>
+      <button id="btn-download" class="secondary" type="button">下载 .json</button>
+      <span class="hint">同时暴露为 <code>window.__PROBE_RESULT__</code> 与 <code>window.TurnstileProbe</code>，供自动化校验。</span>
+    </div>
+    <pre class="json" id="json-output">等待采集结果…</pre>
+  </section>
+
+  <footer class="page">
+    参考文档：
+    <a href="../../docs/fingerprinting/canvas.md">docs/fingerprinting/canvas.md</a> ·
+    <a href="../../docs/fingerprinting/webgl.md">webgl.md</a> ·
+    <a href="../../docs/fingerprinting/audio.md">audio.md</a> ·
+    <a href="README.md">本探针验证说明 README</a>。
+    本样例仅用于指纹面的可复现教学与本地自检；不涉及 Turnstile 令牌的生成、伪造或绕过。
+  </footer>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="probe.js"></script>
+</body>
+</html>

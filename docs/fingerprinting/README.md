@@ -28,6 +28,27 @@ capture), or **(inferred)** (reasoning).
 | [tls-http2.md](tls-http2.md) | transport | JA3/JA4 ClientHello and HTTP/2 fingerprints computed at the edge; must match the browser the JS claims to be. |
 | [ip-scoring-pow.md](ip-scoring-pow.md) | scoring | IP reputation (residential vs datacenter), the 1–99 bot score's three engines, and proof-of-work/proof-of-space. |
 
+## Runnable probe
+
+The three runtime vectors above are implemented as a dependency-free, locally openable
+browser sample under [`tools/probe/`](../../tools/probe/README.md):
+
+- `tools/probe/index.html` — fixed 2D scene (pinned font, pangram, rects, arcs, rotated text)
+  with both `getImageData` RGBA and `toDataURL` PNG summaries from one scene definition;
+  a cross-origin image taint case that catches `SecurityError` and marks that collection failed;
+- WebGL `WEBGL_debug_renderer_info` vendor/renderer strings, the six-slot shader precision
+  matrix, and the sorted extension list (missing extensions record “unavailable” and continue);
+- an `OfflineAudioContext` 1ch/44.1kHz triangle-1kHz → `DynamicsCompressor` render with
+  channel sums and PCM hashes, plus a generation token that discards stale results on
+  repeat triggers / unload;
+- one JSON summary with values, availability flags, per-vector timing, and a built-in
+  3-run consistency check.
+
+Verify by opening `tools/probe/index.html` directly (`file://`), or run the zero-dependency
+CDP checker: `node tools/probe/verify-probe.mjs` (34 assertions; needs Node ≥ 22 and Chrome/Edge).
+A captured output is in [`tools/probe/sample-output.json`](../../tools/probe/sample-output.json).
+The probe measures the surface only — it does not request or forge a Turnstile token.
+
 ## Sources
 
 Cloudflare

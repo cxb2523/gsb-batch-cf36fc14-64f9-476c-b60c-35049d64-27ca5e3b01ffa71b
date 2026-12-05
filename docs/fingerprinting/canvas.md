@@ -1,5 +1,7 @@
 # Turnstile Fingerprinting Surface: 2D Canvas
 
+> **Runnable sample:** [`tools/probe/index.html`](../../tools/probe/index.html) implements the fixed scene, the `getImageData` + `toDataURL` dual readback, and the cross-origin `SecurityError` handling described below; see [`tools/probe/README.md`](../../tools/probe/README.md) for verification.
+
 Analysis of the **2D canvas text/shape rendering** vector as it applies to Cloudflare Turnstile. This documents the fingerprinting *surface* — how a canvas signature is built, read back, hashed, and why it varies per device — not any token-forgery technique (Turnstile tokens are single-use and server-validated).
 
 ## Where it lives in Turnstile
