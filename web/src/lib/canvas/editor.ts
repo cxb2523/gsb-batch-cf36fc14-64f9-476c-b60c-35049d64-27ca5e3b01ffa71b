@@ -14,7 +14,7 @@ import type { Rect, Vec2 } from './geometry';
 import { Painter } from './painter';
 import { Scene } from './scene';
 import { SnapIndex } from './snap';
-import { LayeredSurface } from './surface';
+import { LayeredSurface, type SurfaceExportOptions } from './surface';
 import type { EditorPointer, Tool, ToolContext } from './tool';
 import { Viewport, type ViewportState } from './viewport';
 
@@ -229,6 +229,32 @@ export class CanvasEditor {
 	/** World region currently visible, for culling. */
 	get visibleBounds(): Rect {
 		return this.viewport.visibleBounds(this.surface.size);
+	}
+
+	// -- export --------------------------------------------------------------
+
+	/**
+	 * Flatten the stacked layers to a PNG blob without changing any live
+	 * canvas state. See {@link LayeredSurface.exportPng} for the snapshot and
+	 * resize-race semantics.
+	 */
+	exportPng(options?: SurfaceExportOptions): Promise<Blob> {
+		return this.surface.exportPng(options);
+	}
+
+	/** Synchronous PNG data-URL export. */
+	exportPngDataUrl(options?: SurfaceExportOptions): string {
+		return this.surface.exportPngDataUrl(options);
+	}
+
+	/** Null-safe PNG export with snapshot geometry; resolves to null on failure. */
+	exportPngSnapshot(options?: SurfaceExportOptions) {
+		return this.surface.exportPngSnapshot(options);
+	}
+
+	/** Synchronous composite to a caller-owned offscreen canvas. */
+	exportCanvas(options?: SurfaceExportOptions) {
+		return this.surface.exportCanvas(options);
 	}
 
 	// -- viewport -----------------------------------------------------------

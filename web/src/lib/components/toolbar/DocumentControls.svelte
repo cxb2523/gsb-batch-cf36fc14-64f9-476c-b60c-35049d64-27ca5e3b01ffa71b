@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Eraser, FileDown, FolderOpen, ListOrdered, Redo2, Share2, Undo2 } from '@lucide/svelte';
+	import { Eraser, FileDown, FolderOpen, ImageDown, ListOrdered, Redo2, Share2, Undo2 } from '@lucide/svelte';
 	import { Button, Menu, MenuItem, MenuSeparator, Select, ToolbarSeparator } from '$lib/ui';
 	import { SYMBOL_STANDARDS } from '$lib/schematic/symbols';
 	import { clearAndReport, copyStepsAndReport, openFromFile, saveToFile, shareAndReport } from '$lib/document';
@@ -12,9 +12,11 @@
 		 * learn that it now continues the link.
 		 */
 		share: () => Promise<string>;
+		/** Flatten the canvas layers into a downloaded PNG. */
+		onExportPng: () => void;
 	};
 
-	let { share }: Props = $props();
+	let { share, onExportPng }: Props = $props();
 
 	const empty = $derived(app.schematic.instances.length === 0 && app.schematic.wires.length === 0);
 </script>
@@ -67,6 +69,9 @@
 <Menu label="File">
 	<MenuItem onAction={() => saveToFile(app)} shortcut="Ctrl+S"><FileDown /> Save to file</MenuItem>
 	<MenuItem onAction={() => openFromFile(app)} shortcut="Ctrl+O"><FolderOpen /> Open file…</MenuItem>
+	<MenuItem onAction={onExportPng} title="Flatten the grid, schematic, live overlay and tool feedback into one PNG">
+		<ImageDown /> Export PNG image
+	</MenuItem>
 	<MenuSeparator />
 	<MenuItem
 		onAction={() => copyStepsAndReport(app)}

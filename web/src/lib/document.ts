@@ -1,6 +1,7 @@
 import type { App } from '$lib/state.svelte';
 import { toasts } from '$lib/ui/toast/toasts.svelte';
 import { linkWarning } from '$lib/share';
+import { downloadBlob, type CanvasEditor } from '$lib/canvas';
 
 /**
  * What can be done to the drawing as a whole — save it, open one, hand over
@@ -21,6 +22,35 @@ export function saveToFile(app: App): void {
 	// same turn is a race the common browsers happen to win and Safari does
 	// not, and losing it means the Save button doing nothing at all.
 	setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/**
+ * Flatten the canvas's layered stack into a PNG and download it.
+ *
+ * The export is a read-only snapshot of the layers at call time (see
+ * `LayeredSurface.exportPng`), so the live editor keeps painting afterwards.
+ * `background` is the theme's canvas colour: the layer canvases are
+ * transparent and the dark page backdrop is CSS, so without it the PNG would
+ * have a transparent ground and light ink would wash out on a white document.
+ * Failures are reported as a notice rather than thrown into the event loop.
+ */
+export async function exportPngToFile(
+	app: App,
+	editor: CanvasEditor | null,
+	background?: string
+): Promise<void> {
+	if (!editor) {
+		app.notice = 'The canvas is not ready to export yet.';
+		return;
+	}
+	try {
+		const blob = await editor.exportPng(background ? { background } : undefined);
+		downloadBlob(blob, 'circuit.png');
+		toasts.show('PNG image exported');
+	} catch (cause) {
+		const why = cause instanceof Error ? cause.message : String(cause);
+		app.notice = `Could not export the PNG. ${why}`;
+	}
 }
 
 /**

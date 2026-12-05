@@ -46,6 +46,8 @@
 	import { createPlaceTool, createSelectTool, createWireTool } from '$lib/schematic/tools';
 	import { app } from '$lib/state.svelte';
 	import { formatWithUnit, parseQuantity } from '$lib/units';
+	import { exportPngToFile } from '$lib/document';
+	import { CANVAS_PALETTE } from '$lib/theme';
 
 	let host = $state<HTMLDivElement | null>(null);
 	/**
@@ -773,6 +775,17 @@
 
 	export function fitToContent() {
 		editor?.fit();
+	}
+
+	/**
+	 * Export the canvas exactly as it is on screen: the four layers flattened
+	 * in stacking order at the current dpr, with the theme's canvas backdrop so
+	 * the PNG matches the dark ground the user sees. Wired to the File menu
+	 * and the command palette; the snapshot is taken inside the surface and
+	 * the live editor is never touched.
+	 */
+	export async function exportPng(): Promise<void> {
+		await exportPngToFile(app, editor, theme?.background ?? CANVAS_PALETTE.background);
 	}
 
 	/** Input types that take typing, as opposed to a click (a checkbox, a slider). */

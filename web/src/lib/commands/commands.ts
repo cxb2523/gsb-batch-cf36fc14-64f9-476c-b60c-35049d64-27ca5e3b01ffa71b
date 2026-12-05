@@ -29,6 +29,8 @@ export interface Command {
 export interface CommandContext {
 	share: () => Promise<string>;
 	fitToContent: () => void;
+	/** Flatten the canvas layers into a downloaded PNG. */
+	exportPng?: () => void;
 }
 
 export function buildCommands(app: App, context: CommandContext): Command[] {
@@ -302,6 +304,14 @@ export function buildCommands(app: App, context: CommandContext): Command[] {
 			group: 'File',
 			keywords: ['share', 'url', 'send'],
 			run: () => void shareAndReport(app, context.share)
+		},
+		{
+			id: 'export-png',
+			label: 'Export PNG image',
+			group: 'File',
+			keywords: ['download', 'export', 'png', 'image', 'picture', 'screenshot', 'canvas', 'paste', 'document'],
+			description: 'Flatten the grid, schematic, live overlay and tool feedback into one PNG at screen resolution',
+			run: () => context.exportPng?.()
 		},
 		{
 			id: 'steps',
