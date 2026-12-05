@@ -61,6 +61,13 @@ export default defineComponent({
     const formFields = computed(() => props.requestConfig.get.parameters);
     const sendRequest = computed(() => store.state.sendRequest);
 
+    // Serialise requests: a newer submit supersedes a request that is still
+    // waiting for its response headers. The superseded fetch is aborted and
+    // its late result is never emitted, so rapid switching cannot show data
+    // from an older request.
+    let activeController = null;
+    let submitSequence = 0;
+
     // the content of the example might reside in the schema or in the field itself
     const formData = reactive(
       Object.fromEntries(
@@ -80,8 +87,26 @@ export default defineComponent({
         return;
       }
       errorMessage.value = "";
+
+      // Cancel the previous request if its headers have not arrived yet.
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+      const currentSequence = (submitSequence += 1);
+      const controller = new AbortController();
+      activeController = controller;
+
       try {
-        const response = await fetch(getURL(), getRequestParams());
+        const response = await fetch(getURL(), {
+          ...getRequestParams(),
+          signal: controller.signal,
+        });
+        // Headers arrived: the response body is consumed by the response
+        // component, which owns its own read cancellation from here on.
+        if (activeController === controller) {
+          activeController = null;
+        }
         if (!response.ok) {
           // if the response is not ok, throw an error
           const errorData = response.headers
@@ -97,12 +122,24 @@ export default defineComponent({
         }
         /// if the response is an image or a binary file, emit the response data
 
-        if (response) {
+        if (response && currentSequence === submitSequence) {
           emit("response-data", response);
-        } else {
+        } else if (!response) {
           throw new Error(`Error from server: \n${response?.error}`);
         }
       } catch (error) {
+        if (activeController === controller) {
+          activeController = null;
+        }
+        // A newer submit aborted this request, or moved on while an error
+        // body was being read: stay silent and let the newest request drive.
+        if (
+          error?.name === "AbortError" ||
+          controller.signal.aborted ||
+          currentSequence !== submitSequence
+        ) {
+          return;
+        }
         errorMessage.value = error.message;
         console.error(error);
         emit("response-data", "");

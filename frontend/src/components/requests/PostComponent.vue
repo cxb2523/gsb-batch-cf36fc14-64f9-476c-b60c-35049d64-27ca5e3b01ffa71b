@@ -118,16 +118,33 @@ export default defineComponent({
 
     const mandatoryRule = [(v) => !!v || "You cannot leave this empty"];
 
+    // A newer submit supersedes a request still waiting for response headers;
+    // the superseded fetch is aborted and its late result is never emitted.
+    let activeController = null;
+    let submitSequence = 0;
+
     const submit = async () => {
       if (formData.value) {
         return;
       }
       errorMessage.value = "";
+
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+      const currentSequence = (submitSequence += 1);
+      const controller = new AbortController();
+      activeController = controller;
+
       try {
         const response = await fetch(
           props.requestConfig.url,
-          getRequestParams()
+          { ...getRequestParams(), signal: controller.signal }
         );
+        if (activeController === controller) {
+          activeController = null;
+        }
         if (!response.ok) {
           // if the response is not ok, throw an error
           const errorData = response.headers
@@ -143,12 +160,22 @@ export default defineComponent({
         }
         /// if the response is an image or a binary file, emit the response data
 
-        if (response) {
+        if (response && currentSequence === submitSequence) {
           emit("response-data", response);
-        } else {
+        } else if (!response) {
           throw new Error(`Error from server: \n${response?.error}`);
         }
       } catch (error) {
+        if (activeController === controller) {
+          activeController = null;
+        }
+        if (
+          error?.name === "AbortError" ||
+          controller.signal.aborted ||
+          currentSequence !== submitSequence
+        ) {
+          return;
+        }
         errorMessage.value = error.message;
         console.error(error);
         emit("response-data", "");

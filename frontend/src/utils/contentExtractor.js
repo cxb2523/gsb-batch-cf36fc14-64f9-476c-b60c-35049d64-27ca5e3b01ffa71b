@@ -13,7 +13,13 @@ export const getContent = async (response, resType, json_result_key='result') =>
         else if (resType === 'application/octet-stream') {
             return await response.blob();
         }
-        else if (resType === 'image/*') {
+        else if (typeof resType === 'string' && resType.startsWith('image/')) {
+            return await response.blob();
+        }
+        // Fallback for binary/media types declared with parameters or
+        // wildcard-like values: hand back the blob for component-level
+        // MIME sniffing and decoding.
+        else if (resType && (resType === 'image/*' || String(resType).includes('image'))) {
             return await response.blob();
         }
     } else {
