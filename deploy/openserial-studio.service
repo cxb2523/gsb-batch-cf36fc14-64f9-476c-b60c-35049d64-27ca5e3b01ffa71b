@@ -1,0 +1,38 @@
+[Unit]
+Description=OpenSerial Studio Bridge (Unified HTTP + WebSocket)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Replace User/Group/paths to match your host installation (prefer a dedicated service user).
+User=openserial
+Group=openserial
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/openserial-studio
+Environment=NODE_ENV=production
+# Store OPENSERIAL_BRIDGE_TOKEN and OPENSERIAL_ALLOW_ORIGINS in a 0600 EnvironmentFile:
+#   OPENSERIAL_BRIDGE_TOKEN=<random-hex-secret>
+#   OPENSERIAL_ALLOW_ORIGINS=https://openserial-studio.pages.dev
+# Optional LAN Wi-Fi iperf-mini benchmark server (OFF by default; LAN RFC 1918 only):
+#   OPENSERIAL_RF_BENCH=1
+#   OPENSERIAL_RF_BENCH_HOST=0.0.0.0
+#   OPENSERIAL_RF_BENCH_TCP_PORT=8766
+#   OPENSERIAL_RF_BENCH_UDP_PORT=8767
+# If enabled, ensure host firewall (ufw/nftables) allows ONLY local LAN subnet to 8766/tcp & 8767/udp.
+EnvironmentFile=-/etc/openserial-studio/bridge.env
+ExecStart=/usr/bin/env node /opt/openserial-studio/bridge/cli.ts --no-mcp --ws-host 127.0.0.1 --ws-port 8765 --static-dir /opt/openserial-studio/dist
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
