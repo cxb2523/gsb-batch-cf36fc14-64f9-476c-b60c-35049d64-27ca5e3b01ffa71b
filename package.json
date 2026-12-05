@@ -12,7 +12,7 @@
     "firmware:build": "node scripts/build-firmware.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --test tests/v2_0_telemetry_codegen.test.ts tests/v2_1_dsp_fft.test.ts tests/v2_1_1_bugfixes.test.ts tests/workspace_persistence.test.ts tests/v2_3_hardware_timebase_dsp.test.ts tests/v3_0_bridge_mcp.test.ts tests/v3_1_canvas_gpu.test.ts tests/v3_2_ui_logic.test.ts tests/v3_3_homelab_bridge.test.ts tests/v3_3_auto_serial.test.ts tests/v3_3_security_hardening.test.ts tests/v3_4_wireless_rf.test.ts tests/v3_5_rf_bench.test.ts tests/v3_6_virtual_shield.test.ts tests/v3_7_web_flasher.test.ts tests/v3_8_all_in_one_multichip.test.ts tests/v3_8_2_pwa_and_brownout.test.ts",
+    "test": "node --test tests/v2_0_telemetry_codegen.test.ts tests/v2_1_dsp_fft.test.ts tests/v2_1_1_bugfixes.test.ts tests/workspace_persistence.test.ts tests/v2_3_hardware_timebase_dsp.test.ts tests/v3_0_bridge_mcp.test.ts tests/v3_1_canvas_gpu.test.ts tests/v3_2_ui_logic.test.ts tests/v3_3_homelab_bridge.test.ts tests/v3_3_auto_serial.test.ts tests/v3_3_security_hardening.test.ts tests/v3_4_wireless_rf.test.ts tests/v3_5_rf_bench.test.ts tests/v3_6_virtual_shield.test.ts tests/v3_7_web_flasher.test.ts tests/v3_8_all_in_one_multichip.test.ts tests/v3_8_2_pwa_and_brownout.test.ts tests/v3_8_3_framebuffer_resolution.test.ts tests/v3_9_framebuffer_resample.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

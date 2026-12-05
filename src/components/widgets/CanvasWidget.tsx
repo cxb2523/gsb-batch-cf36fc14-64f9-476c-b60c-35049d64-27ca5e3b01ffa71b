@@ -14,6 +14,8 @@ import {
   type ResolutionPreset,
   RESOLUTION_PRESETS,
   getCoreHeatmapRgb,
+  type FrameGrid,
+  resampleGridNearestNeighbor,
 } from '../../lib/framebuffer';
 
 interface CanvasWidgetProps {
@@ -171,9 +173,30 @@ export const CanvasWidget: React.FC<CanvasWidgetProps> = ({
                 (r) => `${r.width}x${r.height}` === e.target.value
               );
               if (matched) {
+                // Preserve the current picture across the resolution switch:
+                // nearest-neighbor resample the old cache into a freshly keyed
+                // map for the new grid (out-of-range source cells are dropped),
+                // and recompute the counters from the resampled cache. The old
+                // Map instance is detached and never written again.
+                const oldGrid: FrameGrid = {
+                  width: resolution.width,
+                  height: resolution.height,
+                  pixels: pixelCacheRef.current,
+                };
+                const resampled = resampleGridNearestNeighbor(
+                  oldGrid,
+                  matched.width,
+                  matched.height
+                );
+                pixelCacheRef.current = resampled.pixels;
+                const nextCores = new Set<number>();
+                resampled.pixels.forEach((p) => nextCores.add(p.coreId));
+                activeCoresRef.current = nextCores;
+                setPixelCount(resampled.pixels.size);
+                setActiveCoreCount(nextCores.size);
                 setResolution(matched);
-                pixelCacheRef.current.clear();
-                setPixelCount(0);
+                // Wait for React to resize the canvas backing store, then repaint
+                // the resampled cache in the current view mode.
                 setTimeout(() => renderCanvas(viewMode, matched), 20);
               }
             }}

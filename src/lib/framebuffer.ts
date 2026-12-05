@@ -33,6 +33,154 @@ export const BINARY_PIXEL_MAGIC_1 = 0x55;
 export const BINARY_PIXEL_PACKET_LEN = 8; // [0xAA, 0x55, X_low, Y_low, R, G, B, CORE_AND_XY_HIGH]
 
 /**
+ * Background color of an uncovered framebuffer cell (dark slate metallic).
+ * Canvas rendering, PNG export and the hover inspector all share this value so
+ * the screen, the exported image and the readout can never disagree.
+ */
+export const FRAMEBUFFER_BACKGROUND: [number, number, number] = [15, 20, 28];
+
+/**
+ * A resolution-bound sparse pixel grid. The Map key is always
+ * `y * width + x` for the grid's own width, so a grid instance is only ever
+ * interpreted against its own dimensions. Resolution switches create a fresh
+ * grid instead of mutating the retired one.
+ */
+export interface FrameGrid {
+  width: number;
+  height: number;
+  pixels: Map<number, PixelData>;
+}
+
+/** Creates an empty grid clamped to non-negative integer dimensions. */
+export function createEmptyGrid(width: number, height: number): FrameGrid {
+  return {
+    width: Math.max(0, Math.floor(width)),
+    height: Math.max(0, Math.floor(height)),
+    pixels: new Map<number, PixelData>(),
+  };
+}
+
+/** Returns true when the coordinate lies inside the grid's rectangle. */
+export function isInsideGrid(grid: FrameGrid, x: number, y: number): boolean {
+  return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < grid.width && y >= 0 && y < grid.height;
+}
+
+/**
+ * Resamples a sparse pixel grid onto a new resolution using nearest-neighbor
+ * mapping. Each destination cell samples the source cell at the same normalized
+ * position (`floor(dst * srcDim / dstDim)`), which is the standard
+ * nearest-neighbor projection and keeps hard pixel edges.
+ *
+ * - Upscaling a fully covered grid keeps full coverage with no holes.
+ * - Downscaling folds multiple source cells onto one destination cell; the
+ *   destination scan wins deterministically (the sampled anchor cell).
+ * - Source cells that are not sampled (or coordinates outside the source
+ *   rectangle) are dropped; destination cells whose source cell was never
+ *   written stay empty and are painted with the background color.
+ * - Every retained pixel is re-keyed and carries its NEW x/y, so stale
+ *   coordinates from the old resolution can never leak into the new picture.
+ *
+ * The source grid is never mutated; the returned grid is freshly allocated,
+ * which is what lets a pixel stream that is still referencing the old
+ * coordinate space keep writing into the retired grid without touching the
+ * new one (and vice versa).
+ */
+export function resampleGridNearestNeighbor(
+  source: FrameGrid,
+  targetWidth: number,
+  targetHeight: number
+): FrameGrid {
+  const target = createEmptyGrid(targetWidth, targetHeight);
+
+  if (source.width <= 0 || source.height <= 0 || target.width <= 0 || target.height <= 0) {
+    return target;
+  }
+
+  // Same geometry: still produce an independent grid with re-validated keys.
+  if (source.width === target.width && source.height === target.height) {
+    source.pixels.forEach((p) => {
+      if (isInsideGrid(target, p.x, p.y)) {
+        target.pixels.set(p.y * target.width + p.x, { ...p });
+      }
+    });
+    return target;
+  }
+
+  // Walk every destination cell once and pull its nearest source neighbor.
+  for (let ny = 0; ny < target.height; ny++) {
+    const sy = Math.min(
+      source.height - 1,
+      Math.max(0, Math.floor((ny * source.height) / target.height))
+    );
+    for (let nx = 0; nx < target.width; nx++) {
+      const sx = Math.min(
+        source.width - 1,
+        Math.max(0, Math.floor((nx * source.width) / target.width))
+      );
+      const srcPixel = source.pixels.get(sy * source.width + sx);
+      if (!srcPixel) continue; // Uncovered source region -> stays background.
+      target.pixels.set(ny * target.width + nx, {
+        ...srcPixel,
+        x: nx,
+        y: ny,
+      });
+    }
+  }
+
+  return target;
+}
+
+/**
+ * Rasterizes a grid into a tightly packed RGBA byte buffer (4 bytes per cell,
+ * row-major). Empty cells are filled with {@link FRAMEBUFFER_BACKGROUND} and
+ * fully opaque. In `heatmap` mode each covered cell shows the owning core's
+ * palette color instead of its raw RGB; the grid itself is never modified.
+ *
+ * This is the single source of truth shared by on-screen canvas rendering and
+ * PNG export, guaranteeing the exported image is pixel-identical to the
+ * display and contains no hover highlight or other UI overlay.
+ */
+export function rasterizeGrid(grid: FrameGrid, viewMode: CanvasViewMode): Uint8ClampedArray {
+  const rgba = new Uint8ClampedArray(grid.width * grid.height * 4);
+  const [bgR, bgG, bgB] = FRAMEBUFFER_BACKGROUND;
+
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = bgR;
+    rgba[i + 1] = bgG;
+    rgba[i + 2] = bgB;
+    rgba[i + 3] = 255;
+  }
+
+  const isRgb = viewMode === 'rgb';
+  grid.pixels.forEach((p) => {
+    if (!isInsideGrid(grid, p.x, p.y)) return;
+    const idx = (p.y * grid.width + p.x) * 4;
+    if (isRgb) {
+      rgba[idx] = p.r;
+      rgba[idx + 1] = p.g;
+      rgba[idx + 2] = p.b;
+    } else {
+      const [hr, hg, hb] = getCoreHeatmapRgb(p.coreId);
+      rgba[idx] = hr;
+      rgba[idx + 1] = hg;
+      rgba[idx + 2] = hb;
+    }
+    rgba[idx + 3] = 255;
+  });
+
+  return rgba;
+}
+
+/** Formats an [r, g, b] triple as an uppercase `#RRGGBB` string. */
+export function rgbToHex(r: number, g: number, b: number): string {
+  const toByte = (v: number): string =>
+    Math.max(0, Math.min(255, Math.floor(Number.isFinite(v) ? v : 0)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toByte(r)}${toByte(g)}${toByte(b)}`.toUpperCase();
+}
+
+/**
  * Encodes a PixelData object into an 8-byte binary frame with bit-packed 9-bit X/Y coordinates (0..511):
  * Byte 0: 0xAA (Magic 0)
  * Byte 1: 0x55 (Magic 1)

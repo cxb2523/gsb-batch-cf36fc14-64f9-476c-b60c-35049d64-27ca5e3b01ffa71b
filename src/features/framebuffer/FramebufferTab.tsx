@@ -11,8 +11,9 @@ import {
   type ResolutionPreset,
   RESOLUTION_PRESETS,
   type CanvasViewMode,
+  rgbToHex,
 } from '../../lib/framebuffer';
-import { framebufferStore } from '../../store/framebufferStore';
+import { framebufferStore, FRAMEBUFFER_BACKGROUND_HEX } from '../../store/framebufferStore';
 import { EmptyState } from '../../components/shell/EmptyState';
 import { cn } from '../../lib/utils';
 
@@ -26,7 +27,6 @@ interface FramebufferTabProps {
 
 export const FramebufferTab: React.FC<FramebufferTabProps> = ({
   isActive,
-  hasPixels,
   onClear,
   onOpenCodeGen,
 }) => {
@@ -53,9 +53,13 @@ export const FramebufferTab: React.FC<FramebufferTabProps> = ({
     coreId: number;
   } | null>(null);
 
-  // Subscribe to store updates
+  // Subscribe to store updates. Resolution/view mode are mirrored into local
+  // state too, so the canvas size, dropdown and readouts always follow the
+  // store's single live grid (including switches triggered outside the tab).
   useEffect(() => {
     const unsubscribe = framebufferStore.subscribe(() => {
+      setResolution(framebufferStore.state.resolution);
+      setViewMode(framebufferStore.state.viewMode);
       setPixelCount(framebufferStore.state.pixelCount);
       setActiveCoreCount(framebufferStore.state.activeCoreCount);
       setThroughput(framebufferStore.state.throughput);
@@ -104,12 +108,13 @@ export const FramebufferTab: React.FC<FramebufferTabProps> = ({
   };
 
   const handleSnapshot = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    // Export straight from the store's live buffer via the same RGBA snapshot
+    // the on-screen canvas is rasterized from. This guarantees a pixel-identical
+    // PNG and excludes hover highlights / crosshairs (DOM-only overlays).
     const link = document.createElement('a');
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     link.download = `openserial_gpu_${timestamp}.png`;
-    link.href = canvas.toDataURL('image/png');
+    link.href = framebufferStore.exportPngDataUrl();
     link.click();
   };
 
@@ -128,13 +133,13 @@ export const FramebufferTab: React.FC<FramebufferTabProps> = ({
       if (x >= 0 && x < canvas.width && y >= 0 && y < canvas.height) {
         const px = framebufferStore.getPixelAt(x, y);
         if (px) {
-          const hex = `#${px.r.toString(16).padStart(2, '0')}${px.g
-            .toString(16)
-            .padStart(2, '0')}${px.b.toString(16).padStart(2, '0')}`.toUpperCase();
-          setHoverInfo({ x, y, hex, coreId: px.coreId });
+          // Readout comes from the same live grid the renderer rasterizes,
+          // so after a resampling switch it reports the new cell's color/core.
+          setHoverInfo({ x, y, hex: rgbToHex(px.r, px.g, px.b), coreId: px.coreId });
           return;
         }
-        setHoverInfo({ x, y, hex: '#0F141C', coreId: 0 });
+        // Uncovered cell: the canvas paints the shared background color.
+        setHoverInfo({ x, y, hex: FRAMEBUFFER_BACKGROUND_HEX, coreId: 0 });
       } else {
         setHoverInfo(null);
       }
@@ -145,9 +150,14 @@ export const FramebufferTab: React.FC<FramebufferTabProps> = ({
   const handleMouseLeave = () => setHoverInfo(null);
 
   const totalPixels = resolution.width * resolution.height;
-  const fillPct = totalPixels > 0 ? ((pixelCount / totalPixels) * 100).toFixed(1) : '0';
+  // Fill rate is computed by the store from the same live grid as the pixel
+  // and core counters, so a resolution switch refreshes all three together.
+  const fillPct = (framebufferStore.getFillRate() * 100).toFixed(1);
 
-  if (!hasPixels && pixelCount === 0) {
+  // The empty state is derived from the store's live buffer: switching
+  // resolution preserves (resamples) the grid, while Clear empties it — so
+  // this gate can never disagree with the canvas/export buffer.
+  if (framebufferStore.state.pixelCount === 0) {
     return (
       <div className="flex flex-col h-full overflow-y-auto p-4 justify-center">
         <EmptyState
