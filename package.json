@@ -5,9 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "node scripts/verify-logic.mjs",
+    "verify": "node scripts/verify-logic.mjs",
+    "verify:e2e": "node scripts/verify-e2e.mjs"
   },
   "devDependencies": {
+    "playwright-core": "^1.65.2",
     "vite": "^5.3.3",
     "vite-plugin-restart": "^0.4.1"
   },

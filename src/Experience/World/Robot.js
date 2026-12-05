@@ -1,6 +1,10 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import TamagotchiController from './TamagotchiController.js'
+import {
+    applyMaterialPalette,
+    ROBOT_PALETTE_CONFIG
+} from '../Utils/MaterialPalette.js'
 
 export default class Robot {
     constructor({ world }) {
@@ -10,8 +14,12 @@ export default class Robot {
         this.loader = new GLTFLoader()
 
         this.tamagotchiController = null
-        this.palette = ['#ffb3ba', '#bae1ff', '#ffffba', '#baffc9', '#ffd9ba', '#e0bbff']
+        // Instance alias of the shared config palette (robot's own colours).
+        this.palette = ROBOT_PALETTE_CONFIG.palette
+        this.paletteConfig = ROBOT_PALETTE_CONFIG
+        this.paletteReport = null
         this.loading = false
+        this._disposed = false
     }
 
     hasSpawned() {
@@ -19,7 +27,7 @@ export default class Robot {
     }
 
     loadModel() {
-        if (this.loading || this.model) {
+        if (this.loading || this.model || this._disposed) {
             return
         }
 
@@ -28,21 +36,32 @@ export default class Robot {
             'models/RobotExpressive/RobotExpressive.glb',
             (gltf) => {
                 this.loading = false
-                if (this.model) return
+                if (this.model || this._disposed) {
+                    // A duplicate hatch event / teardown won't produce a second
+                    // robot: release the late-loaded scene and stop.
+                    this.disposeGltfScene(gltf.scene)
+                    return
+                }
 
                 this.model = gltf.scene
                 this.model.animations = gltf.animations
                 this.model.scale.set(1.05, 1.05, 1.05)
                 this.model.position.set(0, -0.05, 0)
 
-                this.applyModernPalette(this.model)
+                // Same shared palette pipeline as the gift box, with the
+                // robot's own palette and parameter differences via config.
+                this.paletteReport = this.applyModernPalette(this.model)
+                console.log(
+                    '[Palette] Robot shared pipeline order:',
+                    this.paletteReport.assignments
+                        .map((entry) => `${entry.slotIndex}:${entry.swatchHex}`)
+                        .join(' → ')
+                )
+
                 this.model.traverse((child) => {
                     if (!child.isMesh) return
                     child.castShadow = true
                     child.receiveShadow = true
-                    if (child.material) {
-                        child.material.flatShading = true
-                    }
                 })
 
                 this.scene.add(this.model)
@@ -59,36 +78,64 @@ export default class Robot {
         )
     }
 
+    /**
+     * Shared colouring entry point — delegates to the same material pipeline
+     * the Box uses, parameterised by the robot palette config.
+     */
     applyModernPalette(object3d) {
-        if (!object3d) return
-        let index = 0
-        object3d.traverse((child) => {
-            if (!child.isMesh || !child.material) return
-            const assignColor = (material) => {
-                if (!material) return material
-                const cloned = material.clone()
-                const swatch = new THREE.Color(this.palette[index % this.palette.length])
-                if (cloned.color) {
-                    cloned.color.lerp(swatch, 0.75)
-                } else {
-                    cloned.color = swatch
+        return applyMaterialPalette(object3d, this.paletteConfig)
+    }
+
+    /**
+     * Release the robot and its controller. Not part of the normal reset
+     * (reset reuses the same robot/controller); used by teardown/verification.
+     */
+    dispose() {
+        if (this._disposed) return
+        this._disposed = true
+
+        this.tamagotchiController?.destroy?.()
+        this.tamagotchiController = null
+
+        if (this.model) {
+            this.disposeGltfScene(this.model)
+            this.model = null
+        }
+    }
+
+    disposeGltfScene(root) {
+        if (!root) return
+        if (this.scene && root.parent === this.scene) {
+            this.scene.remove(root)
+        }
+
+        const geometries = new Set()
+        const materials = new Set()
+        const textures = new Set()
+
+        root.traverse((child) => {
+            if (!child.isMesh) return
+            if (child.geometry) geometries.add(child.geometry)
+
+            const collectMaterial = (material) => {
+                if (!material) return
+                materials.add(material)
+                for (const key of Object.keys(material)) {
+                    const value = material[key]
+                    if (value && value.isTexture) textures.add(value)
                 }
-                cloned.metalness = Math.min(0.25, (cloned.metalness ?? 0.08) + 0.08)
-                const roughBase = cloned.roughness ?? 0.62
-                cloned.roughness = THREE.MathUtils.clamp(roughBase, 0.5, 0.72)
-                cloned.emissive = swatch.clone().multiplyScalar(0.1)
-                cloned.emissiveIntensity = 0.2
-                cloned.flatShading = true
-                index += 1
-                return cloned
             }
 
             if (Array.isArray(child.material)) {
-                child.material = child.material.map((mat) => assignColor(mat))
+                child.material.forEach(collectMaterial)
             } else {
-                child.material = assignColor(child.material)
+                collectMaterial(child.material)
             }
         })
+
+        geometries.forEach((geometry) => geometry.dispose?.())
+        textures.forEach((texture) => texture.dispose?.())
+        materials.forEach((material) => material.dispose?.())
     }
 
     update(deltaTime) {

@@ -1,4 +1,13 @@
 import * as THREE from 'three'
+import WasteManager from './WasteManager.js'
+
+// The waste spawn cadence is 15s in the real game. Tests / the browser
+// verification bridge can accelerate it through window.__PET_WASTE_INTERVAL_MS.
+const DEFAULT_WASTE_INTERVAL_MS = 15000
+
+function getGlobalWindow() {
+    return typeof globalThis !== 'undefined' ? globalThis.window : undefined
+}
 
 export default class TamagotchiController {
     constructor({ robot, experience }) {
@@ -10,22 +19,26 @@ export default class TamagotchiController {
         this.batteryDrainRate = 100 / 300 // Drains in ~5 minutes
         this.isAlive = true
         this.currentMode = 'feed'
-        this.wasteObjects = []
-        this.ui = window.tamagotchiUI
+        this.ui = getGlobalWindow()?.tamagotchiUI ?? null
         this.lowPowerNotified = false
+        this._destroyed = false
 
         this.mixer = new THREE.AnimationMixer(this.robot.model)
         this.actions = {}
         this.activeAction = null
         this.previousAction = null
 
-        this.wasteGeometry = new THREE.IcosahedronGeometry(0.35, 0)
-        this.wasteMaterial = new THREE.MeshStandardMaterial({
-            color: new THREE.Color('#b89682'),
-            roughness: 0.68,
-            metalness: 0.08,
-            flatShading: true
-        })
+        // Shared waste geometry + per-waste cloned materials, with a single
+        // recycling entry point (clean / reset / death) and a one-shot dispose.
+        this.wasteManager = new WasteManager({ scene: this.scene })
+        // Backwards-compatible live view of the waste mesh list.
+        this.wasteObjects = this.wasteManager.wasteObjects
+
+        const configuredInterval = Number(getGlobalWindow()?.__PET_WASTE_INTERVAL_MS)
+        this.wasteSpawnIntervalMs = Number.isFinite(configuredInterval) && configuredInterval > 0
+            ? configuredInterval
+            : DEFAULT_WASTE_INTERVAL_MS
+        this.wasteCreationInterval = null
 
         this.initAnimations()
         this.logMorphTargets()
@@ -141,6 +154,10 @@ export default class TamagotchiController {
     }
 
     update(deltaTime) {
+        if (this._destroyed) {
+            return
+        }
+
         if (this.isAlive) {
             this.batteryLevel -= this.batteryDrainRate * deltaTime
             this.syncUI()
@@ -191,8 +208,22 @@ export default class TamagotchiController {
     }
 
     die() {
+        if (!this.isAlive && this._deathCleaned) {
+            return
+        }
+
         this.isAlive = false
         this.lowPowerNotified = false
+
+        // A5: death is a unified waste-recycling event — remove every waste
+        // mesh and release its independent material. The shared geometry stays
+        // alive until destroy().
+        const removed = this.clearWasteObjects()
+        if (removed > 0) {
+            console.log(`[Waste] Pet powered down: removed and released ${removed} waste material(s). Shared geometry retained.`)
+        }
+        this._deathCleaned = true
+
         this.fadeToAction('Death', 0.5)
         this.ui?.setStatusMessage?.('Oh no! Your buddy powered down. Reset to revive')
         this.ui?.enableReset?.(true)
@@ -200,10 +231,13 @@ export default class TamagotchiController {
 
     reset() {
         this.clearWasteCreation()
+        // A2/A3: reset recycles all waste materials but keeps the shared
+        // geometry, so the next generation is still visible.
         this.clearWasteObjects()
 
         this.batteryLevel = 100
         this.isAlive = true
+        this._deathCleaned = false
         this.currentMode = 'feed'
         this.lowPowerNotified = false
         this.updateExpression()
@@ -225,7 +259,7 @@ export default class TamagotchiController {
         }
     }
 
-    // Waste management methods
+    // Waste management methods -------------------------------------------
 
     //  Clears any running waste creation interval safely
     clearWasteCreation() {
@@ -239,88 +273,74 @@ export default class TamagotchiController {
     startWasteCreation() {
         this.clearWasteCreation()
         this.wasteCreationInterval = setInterval(() => {
-            if (this.isAlive) {
-                this.createWaste();
+            if (this.isAlive && !this._destroyed) {
+                this.createWaste()
             }
-        }, 15000)
+        }, this.wasteSpawnIntervalMs)
+        // Do not keep the Node test process alive solely for this interval.
+        if (typeof this.wasteCreationInterval.unref === 'function') {
+            this.wasteCreationInterval.unref()
+        }
     }
 
-    // Creates a waste object with checks for overlaps and duplicates
-    createWaste() {
+    // Creates a waste object through the shared manager (shared geometry,
+    // per-waste cloned material).
+    createWaste(options = {}) {
         if (!this.robot.model) {
-            return
+            return null
         }
-
-        const wasteMaterial = this.wasteMaterial.clone()
-        const baseHSL = { h: 0, s: 0, l: 0 }
-        wasteMaterial.color.getHSL(baseHSL)
-        const hOffset = (Math.random() - 0.5) * 0.06
-        const sOffset = (Math.random() - 0.5) * 0.1
-        const lOffset = (Math.random() - 0.5) * 0.08
-        wasteMaterial.color.setHSL(
-            THREE.MathUtils.clamp(baseHSL.h + hOffset, 0, 1),
-            THREE.MathUtils.clamp(baseHSL.s + sOffset, 0, 1),
-            THREE.MathUtils.clamp(baseHSL.l + lOffset, 0, 1)
-        )
-        const waste = new THREE.Mesh(this.wasteGeometry, wasteMaterial)
-        waste.castShadow = true
-        waste.receiveShadow = true
-
-        const robotPosition = this.robot.model.position
-        const robotDirection = new THREE.Vector3()
-        this.robot.model.getWorldDirection(robotDirection)
-
-        let position
-        let overlap
-        let attemptCount = 0
-
-        do {
-            attemptCount += 1
-            const offsetX = (Math.random() - 0.5) * 2
-            const offsetZ = (Math.random() - 0.5) * 2
-
-            position = new THREE.Vector3(
-                robotPosition.x - robotDirection.x * 2 + offsetX,
-                0.25,
-                robotPosition.z - robotDirection.z * 2 + offsetZ
-            )
-
-            overlap = this.wasteObjects.some((wasteObj) => wasteObj.position.distanceTo(position) < 0.8)
-        } while (overlap && attemptCount < 8)
-
-        if (overlap) {
-            return
-        }
-
-        waste.position.copy(position)
-        waste.rotation.y = Math.random() * Math.PI * 2
-        this.scene.add(waste)
-        this.wasteObjects.push(waste)
+        return this.wasteManager.createWaste({ anchorModel: this.robot.model, ...options })
     }
 
-    // Clears all waste objects from the scene with logging
+    // Unified recycling: remove all waste from the scene and dispose each
+    // waste's independent material. The shared geometry is NOT released here.
     clearWasteObjects() {
-        if (this.wasteObjects.length > 0) {
-            this.wasteObjects.forEach((waste) => {
-                this.scene.remove(waste)
-                if (waste.material && typeof waste.material.dispose === 'function') {
-                    waste.material.dispose()
-                }
-            })
-            this.wasteObjects = []
-        }
+        return this.wasteManager.clear()
     }
 
-    // Cleans all waste from the scene with logs
+    // Cleans all waste from the scene via the same unified recycling path
+    // used by reset and death.
     cleanWaste() {
-        if (this.wasteObjects.length > 0) {
-            this.wasteObjects.forEach((waste) => {
-                this.scene.remove(waste)
-                if (waste.material && typeof waste.material.dispose === 'function') {
-                    waste.material.dispose()
-                }
-            })
-            this.wasteObjects = []
+        const removed = this.clearWasteObjects()
+        if (removed > 0) {
+            console.log(`[Waste] Cleaned ${removed} waste object(s); materials disposed, shared geometry kept.`)
+        }
+        return removed
+    }
+
+    /**
+     * Tear the controller down exactly once. Releases the shared waste
+     * geometry and the template material (each a single dispose), after
+     * recycling every live waste material, and stops the spawn interval.
+     */
+    destroy() {
+        if (this._destroyed) {
+            return
+        }
+        this._destroyed = true
+
+        this.clearWasteCreation()
+
+        if (this.mixer && typeof this.mixer.stopAllAction === 'function') {
+            this.mixer.stopAllAction()
+        }
+
+        this.wasteManager.dispose()
+        this.activeAction = null
+        this.previousAction = null
+
+        console.log('[Waste] Pet controller destroyed; shared waste geometry and template material released once.')
+    }
+
+    /** Snapshot used by the in-browser debug bridge and verification. */
+    getResourceReport() {
+        return {
+            alive: this.isAlive,
+            batteryLevel: this.batteryLevel,
+            destroyed: this._destroyed,
+            spawnIntervalMs: this.wasteSpawnIntervalMs,
+            intervalRunning: Boolean(this.wasteCreationInterval),
+            waste: this.wasteManager.getReport()
         }
     }
 }
