@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="960" viewBox="0 0 640 960">
+  <!-- Transparent-background portrait used by the second badge configuration. -->
+  <defs>
+    <linearGradient id="shirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f97316"/>
+      <stop offset="1" stop-color="#7c2d12"/>
+    </linearGradient>
+    <radialGradient id="skin" cx="0.35" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#fde68a"/>
+      <stop offset="1" stop-color="#d97706"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="320" cy="300" rx="150" ry="190" fill="url(#skin)"/>
+  <path d="M170 300 q0 -220 150 -230 q150 10 150 230 q-30 -80 -150 -80 q-120 0 -150 80z" fill="#1f2937"/>
+  <circle cx="265" cy="310" r="20" fill="#111827"/>
+  <circle cx="375" cy="310" r="20" fill="#111827"/>
+  <path d="M275 390 q45 35 90 0" stroke="#92400e" stroke-width="12" fill="none" stroke-linecap="round"/>
+  <path d="M80 960 q0 -260 240 -290 q240 30 240 290z" fill="url(#shirt)"/>
+  <path d="M245 675 q75 -55 150 0 l-25 90 q-50 30 -100 0z" fill="#f8fafc"/>
+  <path d="M320 700 l40 70 l-40 170 l-40 -170z" fill="#0ea5e9"/>
+</svg>

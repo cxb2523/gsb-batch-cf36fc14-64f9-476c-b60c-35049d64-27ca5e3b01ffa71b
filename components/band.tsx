@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { use, useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useFrame, ReactThreeFiber } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import {
@@ -39,26 +39,35 @@ export type BadgeArt = {
   backText?: string;
 };
 
-// `use()` needs the same promise on every render, so each load and drawing is made once per input.
-const cache = new Map<string, Promise<unknown>>();
-const once = <T,>(key: string, make: () => Promise<T>) => {
-  if (!cache.has(key)) cache.set(key, make());
-  return cache.get(key) as Promise<T>;
+type Img = HTMLImageElement | null;
+
+// Decoded images are shared across drawings keyed by URL, so the same source is never decoded
+// twice. A missing or broken image resolves to null (after a warning) and only drops its layer:
+// it never rejects the whole composition.
+const images = new Map<string, Promise<Img>>();
+const loadImage = (src?: string): Promise<Img> => {
+  if (!src) return Promise.resolve(null);
+  let promise = images.get(src);
+  if (!promise) {
+    const img = new Image();
+    img.src = src;
+    promise = img.decode().then(
+      () => img,
+      () => (console.warn(`Badge: could not load ${src}`), null),
+    );
+    images.set(src, promise);
+  }
+  return promise;
 };
 
-type Img = HTMLImageElement | null;
-// A missing or broken image just leaves its layer out.
-const loadImage = (src?: string): Promise<Img> =>
-  src
-    ? once(src, () => {
-        const img = new Image();
-        img.src = src;
-        return img.decode().then(
-          () => img,
-          () => (console.warn(`Badge: could not load ${src}`), null),
-        );
-      })
-    : Promise.resolve(null);
+/** Hands the decoded images back to the browser (called when the badge unmounts). */
+function clearImageCache() {
+  images.clear();
+}
+
+// Only drop the decoded images once the last badge on the page is gone; a second badge still
+// mounted may need them.
+let mountedBadges = 0;
 
 function canvas2d(width: number, height: number) {
   const canvas = Object.assign(document.createElement("canvas"), {
@@ -271,7 +280,198 @@ async function cssFont(variable: string, weights: number[]) {
   return family;
 }
 
-const cardSkin = ({
+/** Art used to key a composition: defaults are resolved first so equal art always has one key. */
+function cardKey(a: BadgeArt) {
+  const role = a.role ?? null;
+  return JSON.stringify([
+    a.cardBackground ?? null,
+    a.logo ?? null,
+    a.photo ?? null,
+    a.name ?? null,
+    role,
+    a.title ?? role,
+    a.backText ?? role,
+  ]);
+}
+
+const lanyardKey = (a: BadgeArt) =>
+  JSON.stringify([a.lanyardFabric ?? null, a.logo ?? null]);
+
+// ---------------------------------------------------------------- lifetime of composed art
+// Every composition is a canvas (CPU memory) wrapped in a CanvasTexture (GPU memory), so the
+// cache is keyed by the art itself: the same art is only drawn once, and when different art takes
+// over the old texture is disposed and the canvas becomes garbage. Nothing is kept forever: an
+// entry lives only while someone holds it (refs) and is dropped when the last holder lets go.
+type ArtEntry = {
+  refs: number;
+  stale: boolean; // invalidated while still in use: dispose as soon as it settles
+  disposed: boolean;
+  texture: THREE.CanvasTexture | null;
+  promise: Promise<THREE.CanvasTexture>;
+};
+
+const artCache = new Map<string, ArtEntry>();
+let cacheVersion = 0;
+const cacheListeners = new Set<() => void>();
+
+function notifyCache() {
+  cacheVersion++;
+  cacheListeners.forEach((listener) => listener());
+}
+
+/** Number of times the cache was invalidated; part of every composition's signature. */
+export const getBadgeArtCacheVersion = () => cacheVersion;
+export const subscribeBadgeArtCache = (listener: () => void) => {
+  cacheListeners.add(listener);
+  return () => cacheListeners.delete(listener);
+};
+
+function disposeEntry(entry: ArtEntry) {
+  if (entry.disposed) return;
+  entry.disposed = true;
+  entry.texture?.dispose();
+  entry.texture = null;
+}
+
+function acquireArt(
+  key: string,
+  draw: () => Promise<THREE.CanvasTexture>,
+): { key: string; entry: ArtEntry } {
+  const existing = artCache.get(key);
+  if (existing) {
+    // A second holder of the same art (e.g. the same photo on two badges) reuses the draw.
+    existing.refs++;
+    return { key, entry: existing };
+  }
+  // The promise field is filled in right below; `entry` is only touched inside its callbacks,
+  // which run after this synchronous block.
+  const entry = {
+    refs: 1,
+    stale: false,
+    disposed: false,
+    texture: null,
+  } as ArtEntry;
+  entry.promise = Promise.resolve()
+    .then(draw)
+    .then((texture) => {
+      // Settled after its last holder let go (or after invalidate()): release it right away.
+      if (entry.refs <= 0 || entry.stale || artCache.get(key) !== entry) {
+        texture.dispose();
+      } else {
+        entry.texture = texture;
+      }
+      return texture;
+    });
+  artCache.set(key, entry);
+  return { key, entry };
+}
+
+// The holder releases the entry it acquired, not whatever the cache holds for that key now: an
+// invalidation in between may already have replaced it.
+function releaseArt(handle: { key: string; entry: ArtEntry }) {
+  const { key, entry } = handle;
+  entry.refs--;
+  if (entry.refs <= 0) {
+    if (artCache.get(key) === entry) artCache.delete(key);
+    disposeEntry(entry);
+  }
+}
+
+/**
+ * Drops every composed texture (or the one for `key`) and asks mounted badges to draw again.
+ * The old canvases are collectable as soon as the textures referencing them are dropped.
+ */
+export function invalidateBadgeArtCache(key?: string) {
+  for (const [entryKey, entry] of [...artCache]) {
+    if (key === undefined || entryKey === key) {
+      entry.stale = true;
+      // Remove it now, so the next acquire draws fresh instead of handing back the old texture.
+      artCache.delete(entryKey);
+      disposeEntry(entry);
+    }
+  }
+  notifyCache();
+}
+
+/** Disposes everything, including decoded images, e.g. when the badge is torn down for good. */
+export function disposeBadgeArtCache() {
+  invalidateBadgeArtCache();
+  clearImageCache();
+}
+
+/** Drops the decoded images too when no badge is mounted any more (called from Band's cleanup). */
+function releaseImageCacheIfUnused() {
+  if (mountedBadges === 0) clearImageCache();
+}
+
+// Keeps one composed texture for the current key, and disposes the previous one when the key
+// changes or the component goes away. Draws that finish after the user has already picked a new
+// configuration are dropped (and disposed) instead of painted over the newer one.
+function useComposedArt(
+  key: string,
+  draw: () => Promise<THREE.CanvasTexture>,
+  fallback: THREE.Texture,
+) {
+  const [state, setState] = useState<{
+    signature: string;
+    texture: THREE.CanvasTexture;
+  } | null>(null);
+  const version = useSyncExternalStore(
+    subscribeBadgeArtCache,
+    getBadgeArtCacheVersion,
+    getBadgeArtCacheVersion,
+  );
+  const signature = `${version}:${key}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    // This effect only reruns when the signature changes, and it captures the `draw` of that very
+    // render, so a redraw always uses the current art while an unchanged badge isn't redrawn.
+    const handle = acquireArt(key, draw);
+    handle.entry.promise.then(
+      (texture) => {
+        if (!cancelled && !handle.entry.stale) setState({ signature, texture });
+      },
+      (error) => {
+        if (!cancelled) console.warn("Badge: could not compose artwork", error);
+      },
+    );
+    return () => {
+      cancelled = true;
+      // Let go of the texture this render showed, so the canvas it references can be freed right
+      // away rather than lingering in state until the new composition has finished drawing.
+      const owned = handle.entry.texture;
+      releaseArt(handle);
+      if (owned) setState((prev) => (prev && prev.texture === owned ? null : prev));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key/signature already encode `draw`
+  }, [key, signature]);
+
+  // A texture from an older key/version is never shown, so no stale pixels survive a switch. While
+  // the new composition is still being drawn the material shows its blank map instead.
+  return state?.signature === signature ? state.texture : fallback;
+}
+
+// Materials always keep a map so the shader compiles the `USE_MAP` path once; while a composition
+// is being (re)drawn they fall back to these, never to the previous configuration's pixels.
+function blankTexture(color: string) {
+  const t = new THREE.DataTexture(
+    new Uint8Array([...parseColor(color), 255]),
+    1,
+    1,
+  );
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+function parseColor(hex: string) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const CARD_BLANK = blankTexture("#ffffff"); // the card's own plain-white default
+const LANYARD_BLANK = blankTexture("#111111"); // the lanyard print's base color
+
+const drawCard = ({
   cardBackground,
   logo,
   photo,
@@ -279,14 +479,12 @@ const cardSkin = ({
   role,
   title = role,
   backText = role,
-}: BadgeArt) =>
-  once(`card:${JSON.stringify([cardBackground, logo, photo, name, role, title, backText])}`, async () => {
-    const [[bg, logoImg, photoImg], anton, poppins] = await Promise.all([
-      Promise.all([cardBackground, logo, photo].map(loadImage)),
-      cssFont("--font-anton", [400]),
-      cssFont("--font-poppins", [400, 700]),
-    ]);
-
+}: BadgeArt) => {
+  return Promise.all([
+    Promise.all([cardBackground, logo, photo].map(loadImage)),
+    cssFont("--font-anton", [400]),
+    cssFont("--font-poppins", [400, 700]),
+  ]).then(([[bg, logoImg, photoImg], anton, poppins]) => {
     const ctx = canvas2d(SIDE_W * 2, SIDE_H);
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, SIDE_W * 2, SIDE_H);
@@ -323,6 +521,7 @@ const cardSkin = ({
     t.anisotropy = 16;
     return t;
   });
+};
 
 // Lanyard print: its width runs along the band (left edge toward the neck) and it repeats 3x.
 // The fabric is mirrored in the right half so the repeats join without a seam, and the logo stays
@@ -330,10 +529,8 @@ const cardSkin = ({
 const PRINT_W = 1024;
 const PRINT_H = 256;
 
-const lanyardPrint = ({ lanyardFabric, logo }: BadgeArt) =>
-  once(`lanyard:${JSON.stringify([lanyardFabric, logo])}`, async () => {
-    const [fabric, logoImg] = await Promise.all([lanyardFabric, logo].map(loadImage));
-
+const drawLanyard = ({ lanyardFabric, logo }: BadgeArt) =>
+  Promise.all([lanyardFabric, logo].map(loadImage)).then(([fabric, logoImg]) => {
     const ctx = canvas2d(PRINT_W, PRINT_H);
     ctx.fillStyle = "#111";
     ctx.fillRect(0, 0, PRINT_W, PRINT_H);
@@ -570,9 +767,28 @@ export default function Band({
   const [dragged, drag] = useState<THREE.Vector3 | false>(false);
   const [hovered, hover] = useState(false);
 
-  const skin = use(cardSkin(art));
-  const texture = use(lanyardPrint(art));
+  const skin = useComposedArt(
+    `card:${cardKey(art)}`,
+    () => drawCard(art),
+    CARD_BLANK,
+  );
+  const texture = useComposedArt(
+    `lanyard:${lanyardKey(art)}`,
+    () => drawLanyard(art),
+    LANYARD_BLANK,
+  );
   const { nodes, materials } = useGLTF("/assets/3d/card.glb");
+
+  // Set with a plain assignment rather than through the `map` prop: R3F copies one Texture onto
+  // another instead of replacing it, which would keep painting into the old (disposed) object.
+  // The map is never null (blank placeholders stand in while a composition is in flight), so the
+  // shader's USE_MAP path doesn't flip and the material doesn't need recompiling per switch.
+  const cardMaterial = useRef<THREE.MeshPhysicalMaterial>(null!);
+  const bandMaterial = useRef<THREE.MeshStandardMaterial>(null!);
+  useLayoutEffect(() => {
+    if (cardMaterial.current) cardMaterial.current.map = skin;
+    if (bandMaterial.current) bandMaterial.current.map = texture;
+  }, [skin, texture]);
 
   const [curve] = useState(
     () =>
@@ -588,6 +804,14 @@ export default function Band({
         "chordal",
       ),
   );
+
+  useEffect(() => {
+    mountedBadges++;
+    return () => {
+      mountedBadges--;
+      releaseImageCacheIfUnused();
+    };
+  }, []);
 
   useRopeJoint(fixed, j1, [[0, 0, 0], [0, 0, 0], 1]);
   useRopeJoint(j1, j2, [[0, 0, 0], [0, 0, 0], 1]);
@@ -722,7 +946,10 @@ export default function Band({
             {/* @ts-expect-error geometry/map are not declared? */}
             <mesh geometry={nodes.card.geometry}>
               <meshPhysicalMaterial
-                map={skin}
+                ref={cardMaterial}
+                // A stable placeholder: the composed texture is attached in the effect below and
+                // swapped there, so R3F never has to diff two different canvas textures.
+                map={CARD_BLANK}
                 clearcoat={1}
                 clearcoatRoughness={0.15}
                 roughness={0.3}
@@ -749,7 +976,7 @@ export default function Band({
         </RigidBody>
       </group>
       <mesh geometry={ribbon} frustumCulled={false}>
-        <meshStandardMaterial map={texture} />
+        <meshStandardMaterial ref={bandMaterial} map={LANYARD_BLANK} />
       </mesh>
     </>
   );

@@ -66,6 +66,11 @@ The badge is set up with props on `<Band>` in `app/page.tsx`:
 />
 ```
 
+`app/page.tsx` ships two looks in a `BADGES` array and a small switcher below the badge. Picking a
+different entry re-renders `<Band>` with a whole new set of props; the card and the lanyard are
+recomposed and the previous artwork is disposed (`components/band.tsx` explains the cache below).
+Add as many entries as you like, or render a single `<Band>` directly if you don't need the switch.
+
 | Prop             | What it is                                       | Where it appears                                          |
 | ---------------- | ------------------------------------------------ | --------------------------------------------------------- |
 | `cardBackground` | Background image, any size (portrait works best) | Both sides of the card, cropped to fill                   |
@@ -87,7 +92,7 @@ The included artwork (photo and Digital Infinit branding) is only an example. Re
 
 ### Layout
 
-The card and the lanyard are drawn on canvases in `cardSkin` and `lanyardPrint` in
+The card and the lanyard are drawn on canvases in `drawCard` and `drawLanyard` in
 `components/band.tsx`. Positions there are fractions of the card side or the lanyard print, so to
 move or resize something, change its numbers.
 
@@ -102,6 +107,24 @@ move or resize something, change its numbers.
   the right half so the repeats join without a seam.
 - **Rivet:** `PRINT_GAP` is the spot across the print's width (0 = left edge, 1 = right edge) that is
   kept under the rivet. Keep the logo clear of it.
+
+### Composed-art cache
+
+Drawing the card and the lanyard produces a canvas plus a `CanvasTexture` for each, which would be
+permanent if left in a plain `Map`. `components/band.tsx` instead keeps them in a keyed cache with a
+controlled lifetime:
+
+- Entries are keyed by the art that produced them (`cardKey`/`lanyardKey`), so the same configuration
+  is drawn once and reused, and different art is a different entry.
+- Each mounted `<Band>` *holds* its entries; when the art changes or the component unmounts the old
+  texture is `dispose()`d and its canvas becomes garbage. Draws that finish after a switch are
+  dropped (and disposed) instead of painting over the newer configuration, so a slow decode can't
+  end up as the final image.
+- `invalidateBadgeArtCache()` (optionally by key) drops cached textures and asks mounted badges to
+  draw again; `disposeBadgeArtCache()` also releases the decoded images. They are exported from the
+  module for callers that know they need a redraw.
+- While a composition is in flight the material shows a blank placeholder texture rather than the
+  previous configuration's pixels, so nothing stale is ever on screen.
 
 ### Card model: `card.glb`
 
@@ -129,8 +152,8 @@ Camera, lights and gravity are set in `app/page.tsx`.
 ## Project structure
 
 ```text
-app/page.tsx          Canvas, camera, lights and physics world
-components/band.tsx   Lanyard band, card, artwork drawing, physics joints and torsion
+app/page.tsx          Canvas, camera, lights, physics world, badge switcher
+components/band.tsx   Lanyard band, card, artwork drawing/cache, physics joints and torsion
 public/assets/        Card model and images
 ```
 
